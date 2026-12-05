@@ -8,7 +8,7 @@ description: Converts an approved Vietnamese Reel script and reference-video sty
 ## Preconditions
 - Read the approved reference-video analysis and current brand/character profile.
 - If either is missing, do not invent a final style. Produce a provisional storyboard and identify what needs approval.
-- Use the approved recurring character design; the current concept is a simple white round head, minimal facial features, and blue hoodie, but the inspected reference and user approval take precedence.
+- Use the approved Official Character Reference (`assets/characters/official/reference/official-character-reference.jpg` — Concept A: pure black-and-white minimalist round-head stickman, single black ink line body, mitten hands, flat semi-circle feet, no hoodie/no extra colors).
 
 ## Procedure
 1. Split the narration into visual beats. Use only as many scenes as needed; 5–6 scenes is a starting point, not a hard limit.
