@@ -35,3 +35,12 @@ Hệ thống sản xuất **Facebook Reels tiếng Việt hoàn chỉnh** cho th
 
 ## Trạng thái hiện tại
 * **Phase 0**: Đã hoàn tất phân tích video mẫu, bộ tài liệu kiến trúc `docs/` và chốt nhân vật **Concept A**. Chưa viết mã nguồn triển khai.
+
+---
+
+## Cài đặt & Chạy (Phase 7A+)
+* **Yêu cầu**: Node.js `>= 22.5` (đã kiểm chứng trên Node `24.22.1`), `ffmpeg` & `ffprobe`.
+* **Cài đặt**: `npm install`
+* **Kiểm tra TypeScript (`strict: true`)**: `npm run build`
+* **Chạy migration SQLite**: `npm run db:migrate` (mặc định `data/vgn-reels.db`)
+* **Chạy automated tests**: `npm test`
