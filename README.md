@@ -44,3 +44,10 @@ Hệ thống sản xuất **Facebook Reels tiếng Việt hoàn chỉnh** cho th
 * **Kiểm tra TypeScript (`strict: true`)**: `npm run build`
 * **Chạy migration SQLite**: `npm run db:migrate` (mặc định `data/vgn-reels.db`)
 * **Chạy automated tests**: `npm test`
+
+### Cấu hình LLM Provider (Phase 7B.1)
+* Tạo biến môi trường trong `.env` (không commit secret):
+  * `LLM_API_KEY`: API key của provider tương thích OpenAI Chat Completions.
+  * `LLM_BASE_URL`: URL endpoint (mặc định `https://api.openai.com/v1`).
+  * `LLM_MODEL`: Tên model (mặc định `gpt-4o-mini`).
+* Khi chưa có credentials, hệ thống không giả lập thành công ở production (trả `AUTH_OR_CONFIG_ERROR`); chỉ dùng `MockTestLlmProvider` trong automated tests.

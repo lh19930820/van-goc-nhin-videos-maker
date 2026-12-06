@@ -1,75 +1,78 @@
-# Implementation Roadmap (Phase 7+)
+# Implementation Roadmap (Phase 7+ — Quality-First Hardened)
 
-> **Nguyên tắc**: Triển khai từng bước nhỏ, không over-engineer, không microservices, không tự ý dùng dịch vụ trả phí. Mỗi phase/sub-phase phải đạt **Acceptance Criteria** và qua **Review Gate** trước khi chuyển bước.
-
----
-
-## Phase 7A — Core Foundation (Config, DB & Domain State Machine)
-* **Mục tiêu**: Xây dựng nền tảng TypeScript `strict: true`, validation, SQLite 9 bảng MVP, và Ports/Adapters.
-* **Deliverables**:
-  * `package.json`, `tsconfig.json` (`strict: true`), `vitest`, `zod`.
-  * SQLite schema (Drizzle/Prisma) đủ **9 bảng** (`fanpage_configs`, `reel_jobs`, `script_versions`, `scene_records`, `scene_attempts`, `audio_assets`, `qc_reports`, `approval_records`, `job_event_logs`) với `ON DELETE RESTRICT` và toàn bộ unique constraints.
-  * `inputHash` (`SHA-256`), `config_snapshot_json`, atomic job/scene claiming, heartbeat `15s`, stale lock `120s` recovery, scene retry invalidation, và Ports/Adapters interfaces.
-* **Acceptance Criteria & Exit Gate**: `tsc --noEmit` 0 lỗi; unit tests cho schema, `inputHash`, state machine, và scene retry invalidation pass 100%.
+> **Trạng thái**: **`READY_FOR_USER_REVIEW`**
+> **Stack đã chốt**: Node.js 24 + TypeScript (`strict: true`) + Zod + **Drizzle ORM + `node:sqlite`** + FFmpeg (không microservices, không viết code ở bước cập nhật tài liệu này).
 
 ---
 
-## Phase 7B — Content, Storyboard, Voice & Subtitle Alignment
-* **Mục tiêu**: Sinh kịch bản 5 nhịp có versioning, storyboard, giọng đọc **Edge TTS `vi-VN-NamMinhNeural` (`rate=0%`)**, và phụ đề đồng bộ.
-* **Deliverables**:
-  * `LlmProvider` adapter + `ContentEngine` (script versioning) + `StoryboardEngine` (`scene_records` gắn `script_version_id`).
-  * `EdgeTtsAdapter` (khóa `vi-VN-NamMinhNeural`, `rate=0%`, bounded retry lỗi `1006`) + `AudioValidator` (decode, silence, checksum).
-  * `SubtitleAligner` (phrase alignment thực tế) + hỗ trợ chỉnh sửa phụ đề thủ công (`Manual Subtitle Adjustment`).
-* **Acceptance Criteria & Exit Gate**: Tạo được kịch bản, storyboard, `voice.mp3` hợp lệ và `subtitles.srt` chuẩn dấu tiếng Việt; integration tests pass.
+## Release & License Gate (Áp dụng xuyên suốt)
+* **`INTERNAL_TEST`**: Chạy thử nội bộ (Edge TTS / PoC).
+* **`PRODUCTION_ELIGIBLE`**: Toàn bộ tài sản (Font OFL, Music license, TTS/Image ToS) đã xác minh quyền thương mại.
+* **`BLOCKED`**: Thiếu quyền sử dụng tài sản bắt buộc -> **cấm** phát hành video.
 
 ---
 
-## Phase 7C — Hybrid Animation, Composition & Automated QC (5 Sub-phases)
-
-### 7C.1: SVG Rig Concept A
-* **Mục tiêu**: Xây dựng bộ rig vector SVG chuẩn Concept A (`official-character-reference.jpg`).
-* **Deliverables**: `ConceptASvgRig` (đầu tròn `1:2.5`, nét đơn `#000000`, tay bao tay, chân bán nguyệt, cụm mặt).
-* **Dependencies**: Phase 7A.
-* **Test cases**: Unit test kiểm tra bán kính đầu cố định, độ dài xương bất biến, không thiếu khớp.
-* **Acceptance Criteria / Điều kiện chuyển**: Render được pose tĩnh sắc nét ở `1080×608`.
-
-### 7C.2: Animation Engine & Thư viện 10 hành động MVP
-* **Mục tiêu**: Điều khiển keyframe 10 hành động (`idle_breathing`, `walking`, `running`, `sitting`, `pointing`, `head_nod`, `head_turn`, `bowing`, `thinking`, `disappointed`).
-* **Deliverables**: `AnimationEngine` (interpolation, easing, blink, loop) xuất chuỗi frame/clip `30 fps`.
-* **Dependencies**: 7C.1.
-* **Test cases**: Test mỗi hành động đủ frame, không NaN/đứt khớp.
-* **Acceptance Criteria / Điều kiện chuyển**: Tạo được clip `30 fps` mượt cho cả 10 hành động.
-
-### 7C.3: AI Image Generation Adapter
-* **Mục tiêu**: Sinh bối cảnh tối + ánh sáng vàng ấm nhẹ theo `official-character-reference.jpg` qua `ImageGenerationProvider`.
-* **Deliverables**: Adapter + `scene_attempts` tracking + xử lý `429` không spam.
-* **Dependencies**: Phase 7A, 7B.
-* **Test cases**: Contract test timeout, `429`, validation kích thước `16:9`.
-* **Acceptance Criteria / Điều kiện chuyển**: Lưu đúng `input_snapshot_json` và `output_asset_path` vào `scene_attempts`.
-
-### 7C.4: FFmpeg Composer
-* **Mục tiêu**: Ghép clips 2D/AI, `voice.mp3`, `subtitles.srt`, nhạc nền (nếu có license), tiêu đề trên canvas `1080×1920` `30 fps` H.264/AAC.
-* **Deliverables**: `FFmpegComposer` xuất `temp-reel.mp4` kèm `loudnorm`.
-* **Dependencies**: 7B, 7C.2, 7C.3.
-* **Test cases**: Render fixture end-to-end ra MP4 hợp lệ.
-* **Acceptance Criteria / Điều kiện chuyển**: `ffprobe` xác nhận đúng `1080×1920`, `30 fps`, `h264`, `aac`.
-
-### 7C.5: Automated QC (10 nhóm)
-* **Mục tiêu**: Chạy tự động 10 nhóm QC theo [quality-control-spec.md](quality-control-spec.md) và xuất `QcReport` (`APPROVED` | `REJECTED` | `PENDING_REVIEW`).
-* **Deliverables**: `AutomatedQcRunner` + lưu `qc_reports`.
-* **Dependencies**: 7C.4.
-* **Test cases**: Test cố ý lỗi (mute audio, thiếu stream, sai safe area, SRT sai timestamp) -> phải trả `AUTOMATED_FAIL` (`REJECTED`).
-* **Acceptance Criteria / Điều kiện chuyển**: Chặn promote khi có `AUTOMATED_FAIL`.
+## Phase 7A — Core Foundation *(Đã triển khai & Hardening)*
+* **Deliverables**: 9 tables + `0002_fencing.sql` (`lease_generation`) + `0003_script_version_metadata.sql`, `JobService` atomic claiming/heartbeat/fencing, `inputHash`.
+* **Evidence**: `tsc --noEmit` (0 lỗi), 20/20 DB/migration tests PASS trên SQLite thật.
 
 ---
 
-## Phase 7D — Dashboard (Preview, Scene Retry & Export)
-* **Mục tiêu**: Giao diện vận hành hiển thị tiến trình Job, trạng thái từng Scene, nút Retry từng Scene, Preview video + `QcReport`, Approval gắn đúng `video_version`, và Export MP4.
-* **Quy tắc**: Không tái sử dụng Approval của video cũ khi có bản render mới.
-* **Acceptance Criteria & Exit Gate**: Người dùng tự tạo job, retry 1 scene, xem trước, duyệt và export MP4 thành công.
+## Phase 7B — Content, Storyboard & Audio
+* **7B.1 — Script Generation, Quality Validator & Versioning** *(Code + Unit/Integration tests đã chạy; Real LLM content quality: `NOT VERIFIED`)*:
+  * **Deliverables**: `ScriptService`, `ScriptQualityValidator`, `vgn-script-v1.1`, `OpenAiCompatibleLlmAdapter`.
+  * **Acceptance**: Schema + validator + versioning tests PASS; **chưa** đánh dấu hoàn tất chất lượng nội dung thực tế cho đến khi test với LLM thật.
+* **7B.2 — Storyboard Generation, Scene Records & Character Profile**:
+  * **Deliverables**: `StoryboardEngine` gắn `scene_records` với `script_version_id`, khóa `official-character-reference.jpg` (Concept A).
+  * **Acceptance**: 5–6 cảnh map 1-1 với script, 0% sai `script_version_id`.
+* **7B.3 — TTS, Audio Validation & Subtitle Alignment**:
+  * **Deliverables**: `EdgeTtsAdapter` (`vi-VN-NamMinhNeural`, `rate=0%`, bounded retry `1006`), `AudioValidator`, Forced Alignment PoC + `Manual Subtitle Adjustment`.
+  * **Acceptance**: Audio decode 100%, không cắt câu cuối, timestamp SRT khớp audio thực tế + giữ nguyên dấu tiếng Việt.
+
+---
+
+## Phase 7C — Hybrid Animation, Composition, QC, Reviewer & Loop
+* **7C.1 — SVG Rig Concept A**: Geometry unit tests (đầu tròn `1:2.5`, xương bất biến) + render pose `1080×608`.
+* **7C.2 — Animation Engine (10 hành động MVP)**: Clip `30fps` cho 10 hành động, không NaN/đứt khớp, có frame evidence.
+* **7C.3 — AI Image Generation Adapter**: Lưu `scene_attempts`, xử lý `429`, kiểm tra `16:9`.
+* **7C.4 — FFmpeg Composer**: Xuất `temp-reel.mp4` (`1080×1920`, `30fps`, H.264/AAC, `-14 LUFS`).
+* **7C.5 — Deterministic Automated QC (10 nhóm)**: Chỉ chạy đo lường kỹ thuật (`ffprobe`, `volumedetect`, `blackdetect`, SRT, Safe Area). **Không** tự tạo trạng thái `APPROVED`.
+* **7C.6 — Independent Quality Reviewer**:
+  * **Deliverables**: Chấm 100-point rubric (`vgn-quality-standard-v2.md`), kiểm tra Category Minimums & Critical Hard-Fail, ghi `evidenceReferences` & `confidence`, fallback `MANUAL_REVIEW` khi `UNVERIFIABLE`.
+* **7C.7 — Quality Improvement Loop & Budget Gate (Backend Orchestration)**:
+  * **Deliverables**: Diagnose -> Identify affected dependencies -> Regenerate only affected assets -> Preserve old attempts/versions -> Re-render & rerun QC + Reviewer (`maxRevisionRounds = 3`, stall detection, invalidate old approval).
+  * **Balanced Budget Acceptance Tests**: Budget exceeded -> `STOP`; No silent expensive fallback; Bounded retry; Unknown actual cost -> `UNKNOWN`; Explicit user approval trước khi vượt budget.
+
+---
+
+## Phase 7D — Dashboard (Preview, Review & Approval)
+* **Deliverables**: UI hiển thị Job/Scene status, Preview video, `QualityReviewReport`, Cost Ledger, nút Retry Scene, và **Human Approval** (`APPROVED` chỉ gắn với đúng `video_version` + `script_version` + `qc_report_id`). Dashboard không chứa business logic của Revision Loop.
 
 ---
 
 ## Phase 7E — Facebook Publishing *(Optional — Ngoài MVP)*
-* **Mục tiêu**: Tích hợp đăng Facebook Reels tách biệt hoàn toàn.
-* **Quy tắc**: Chỉ triển khai và chạy khi người dùng bật tường minh và xác minh Meta Graph API.
+* Chỉ bật khi đạt `PRODUCTION_ELIGIBLE` và có `explicit user enablement`.
+
+---
+
+## Quy chuẩn Review Gate & Tiêu chí Nâng cao (Final Hardening)
+
+### 1. Cấu trúc Review Gate bắt buộc cho mọi Phase / Sub-phase
+* Mọi Phase/Sub-phase chỉ được chuyển tiếp khi có đủ: `Deliverables`, `Dependencies`, `Automated Test Evidence`, `Manual Review Evidence` (nếu cần), `Acceptance Criteria`, `Failure Conditions`, và **xác nhận Review Gate của người dùng** (không tự động chuyển Phase chỉ vì test PASS).
+
+### 2. Làm rõ Phase 7B.1 & 7B.2
+* **7B.1**: Tách 3 mức: `Mock Provider Development` (`VERIFIED`) -> `Real LLM Content Validation` (`NOT VERIFIED`) -> `Production Quality Approval`. Không coi 7B.1 hoàn tất chất lượng nội dung khi chưa có LLM thật.
+* **7B.2 (Storyboard Acceptance Criteria)**: Mọi đoạn thoại quan trọng được thể hiện; cảnh có hành động cụ thể khớp cảm xúc; đủ camera, composition, duration; giữ đúng Concept A; truy ngược đúng `script_version_id`; có Manual Review Evidence.
+
+### 3. Làm rõ Phase 7C.2 (Animation — 10 hành động) & 7C.4 (Audio)
+* **7C.2**: Mỗi hành động trong 10 hành động MVP phải có test riêng: `geometry integrity`, `joint continuity`, `no NaN`, `no abnormal jitter`, `motion continuity`, `proportion consistency`, `action appropriateness`, kèm frame/video evidence & Human Review (không tuyên bố 0% distortion khi chưa đo).
+* **7C.4 (Audio)**: Kiểm tra `Integrated LUFS` (`~ -14 LUFS`), `True Peak` (`< -1.0 dBTP`), `no clipping`, `voice/music balance`, `voice completeness`, và `Manual listening review` (không dùng loudness làm bằng chứng cảm xúc giọng đọc).
+
+### 4. Làm rõ Phase 7C.5–7C.7 & 7D Release Gate
+* **7C.5–7C.7**: Automated QC chỉ đo lường xác định; Independent Reviewer đánh giá độc lập; Improvement Loop lưu `issueHistory` & `categoryScoreHistory`; Hard-Fail luôn chặn; Stall detection không chỉ dựa vào overall score; Budget Gate chạy trước mọi provider call.
+* **7D Release Gate**: Tách **Quality Approval** khỏi **Production License Eligibility** — chỉ phát hành thương mại khi có Human Approval hợp lệ, khớp `ScriptVersion` + `VideoVersion` + `QcReport`, không Hard-Fail, toàn bộ asset bắt buộc đạt `PRODUCTION_ELIGIBLE`, và không tái sử dụng approval cũ.
+
+---
+
+## Đồng bộ Final Consistency (14 Bảng)
+* Phase 7C/7D mở rộng từ 9 bảng Phase 7A lên **14 bảng** (bổ sung `video_versions`, `revision_attempts`, `provider_usage_records`, `asset_records`, `video_asset_usages`) qua migration `0004` có preflight & failure injection tests.

@@ -1,18 +1,14 @@
-# Production Pipeline Architecture — Vạn Góc Nhìn (Phase 6 — Upgraded)
+# Production Pipeline Architecture — Vạn Góc Nhìn (Final Hardened)
 
-> **Trạng thái**: Kiến trúc MVP (`PROPOSED` cho codebase TypeScript `strict: true` + SQLite + Local Worker; tái sử dụng các thành phần `VERIFIED` / `PARTIALLY VERIFIED` từ Phase 3–5). Không viết code ở bước này.
+> **Trạng thái**: **`READY_FOR_USER_REVIEW`** *(Đồng bộ 100% với `database-design.md`, `production-workflow.md`, `vgn-quality-standard-v2.md`, `implementation-roadmap.md`. Không viết code ở bước này).*
 
 ---
 
-## 1. Kiến trúc Ports & Adapters & Provider Contract
-Hệ thống tách biệt **Domain/Orchestrator** khỏi **Provider Adapters**. Mọi adapter phải khai báo:
-* **Input/Output Schema**: Validate bằng Zod tại biên.
-* **Capabilities**: Ví dụ `supportsReferenceImage`, `supportsWordTimestamps`, `supportsSeed` (không giả định mọi provider giống nhau).
-* **Error Taxonomy**:
-  * `RETRYABLE_TRANSIENT` (timeout, network, Edge TTS `ConnectionClosedBeforeAudio 1006`) -> bounded retry (tối đa `3` lần, exponential backoff), **không retry vô hạn**.
-  * `RATE_LIMITED_429` -> dừng scene/job ở trạng thái chờ, không spam API.
-  * `AUTH_OR_CONFIG_ERROR` / `VALIDATION_ERROR` -> fail ngay, không retry.
-* **Thành phần đã khóa**: Nhân vật **Stickman Concept A** (`official-character-reference.jpg`), **Edge TTS `vi-VN-NamMinhNeural` (`rate=0%`)**, **FFmpeg `1080×1920` 30fps**, **Hybrid AI + 2D Rig**.
+## 1. Kiến trúc Ports & Adapters & Budget Gate
+* Tách biệt **Domain/Orchestrator** khỏi **Provider Adapters** (TypeScript `strict: true`, Zod validation tại biên, Error Taxonomy).
+* **Budget Gate (Bắt buộc trước & sau mọi provider call trả phí)**:
+  * *Trước khi gọi*: Kiểm tra `remainingBudget`, ước tính `estimatedCost`, xác minh quyền provider & chính sách retry/fallback (cấm fallback âm thầm sang provider đắt hơn). Vượt `maxJobBudget` -> dừng chờ `EXPLICIT_USER_APPROVAL`.
+  * *Sau khi gọi*: Ghi `actualCost` vào **CostLedger** (logical component lưu trong bảng **`provider_usage_records`**, không phải bảng riêng; ghi **`UNKNOWN`** nếu provider không trả về).
 
 ---
 
@@ -20,51 +16,63 @@ Hệ thống tách biệt **Domain/Orchestrator** khỏi **Provider Adapters**. 
 
 ```mermaid
 flowchart LR
-    SV["ScriptVersion"] --> SR["SceneRecords"]
-    SV --> VA["VoiceAudio"]
-    VA --> SA["SubtitleAlignment"]
-    SR --> ATT["SceneAttempts / Assets"]
-    ATT --> FR["FinalRender (temp-reel.mp4)"]
-    SA --> FR
-    MU["MusicAsset"] --> FR
-    FR --> QC["QcReport"]
-    QC --> AP["ApprovalRecord"]
+    SV["ScriptVersion"] --> SB["Storyboard"]
+    SB --> SP["ScenePrompts"]
+    SP --> SR["SceneRecords"]
+    SR --> SA_ATT["SceneAttempts"]
+    SA_ATT --> AR["AssetRecords"]
+    SV --> VO["AudioAssets (Voice)"]
+    VO --> SUB["SubtitleAlignment"]
+    AR --> VAU["VideoAssetUsages"]
+    VAU --> VV["VideoVersions"]
+    SUB --> VV
+    VV --> DQC["QcReports (AUTOMATED_QC)"]
+    DQC --> IR["QcReports (AI_INDEPENDENT_REVIEW)"]
+    IR --> RA["RevisionAttempts"]
+    IR --> HR["QcReports (HUMAN_REVIEW)"]
+    HR --> HA["ApprovalRecords"]
+    DQC -.-> PUR["ProviderUsageRecords (CostLedger)"]
+    IR -.-> PUR
 ```
 
-* **Khi Retry 1 Scene (`Scene #N`)**:
-  * Giữ nguyên các Scene khác, `VoiceAudio`, `SubtitleAlignment`, `MusicAsset`.
-  * Tạo `scene_attempt` mới (không ghi đè lịch sử attempt/asset cũ).
-  * Bắt buộc chạy lại `FinalRender` -> `QcReport` -> tạo `ApprovalRecord` mới (**không tái sử dụng Approval cũ**).
-* **Khi Lời thoại thay đổi**:
-  * Tạo `ScriptVersion` mới (`version + 1`), giữ nguyên version cũ để kiểm toán.
-  * Phải tạo lại `SceneRecords`, `VoiceAudio`, `SubtitleAlignment`, `FinalRender`, `QcReport`, và `ApprovalRecord`.
+* Mỗi `VideoVersion` liên kết chính xác với `AssetRecords` và snapshot `license_evidence` qua **`video_asset_usages`**.
 
 ---
 
-## 3. Idempotency & `inputHash`
-* **`inputHash`** = `SHA-256` của canonical JSON gồm: `prompt`, `referenceAssetChecksum`, `scriptVersion`, `styleProfileVersion`, `providerModelVersion`, `generationParams`, `sceneConfig`.
-* **Phạm vi Idempotency**:
-  * Tạo Job: `UNIQUE(fanpage_id, idempotency_key)` trong `reel_jobs` — request trùng trả về Job hiện có.
-  * Sinh Asset: Kiểm tra `inputHash` trước khi gọi provider để tái sử dụng asset hợp lệ nếu không ép buộc tạo mới.
+## 3. Content Identity (`inputHash`) vs Execution Identity (`idempotencyKey`)
+* **`idempotencyKey`**: Execution identity cho `reel_jobs` (`UNIQUE(fanpage_id, idempotency_key)`).
+* **`inputHash`**: `SHA-256` trên **Canonical JSON** (Unicode NFC normalization, stable key ordering) gồm: `contentHash`, `dependencyHashes`, `promptTemplateVersion`, `providerModelVersion`, `characterRigVersion`, `styleVersion`, `generationParams`, `outputFormat`, `relevantConfig`.
+* **Điều kiện Reuse Asset**: Chỉ tái sử dụng khi `inputHash` khớp, file tồn tại, checksum hợp lệ, và `license_status` đáp ứng mục đích sử dụng.
 
 ---
 
-## 4. Job & Scene State Machine + Worker Recovery (Local MVP)
+## 4. State Machine, Quality Mapping & Release Gate
 
 ```mermaid
 stateDiagram-v2
     [*] --> PENDING
-    PENDING --> RUNNING: Claimed by Worker
+    PENDING --> RUNNING: Claimed (lease_generation + 1)
     RUNNING --> QC_RUNNING: Render Done
-    QC_RUNNING --> PENDING_APPROVAL: QC PASS/WARN
-    QC_RUNNING --> FAILED: QC FAIL
-    RUNNING --> FAILED: Bounded Retry Exhausted
-    RUNNING --> CANCELLED: User Cancel
-    PENDING_APPROVAL --> APPROVED: Human Approve
-    PENDING_APPROVAL --> REJECTED: Human Reject (Scene Retry)
-    REJECTED --> RUNNING: Retry Affected Scene
+    QC_RUNNING --> REVIEWING: AUTOMATED_PASS
+    QC_RUNNING --> PENDING_HUMAN_REVIEW: MANUAL_REVIEW / Missing Evidence
+    QC_RUNNING --> HARD_REJECTED: AUTOMATED_FAIL
+    REVIEWING --> NEEDS_IMPROVEMENT: 80-89 or Cat < Min
+    NEEDS_IMPROVEMENT --> RUNNING: Targeted Revision
+    REVIEWING --> HARD_REJECTED: Critical Hard-Fail or <80 final
+    REVIEWING --> PENDING_HUMAN_REVIEW: UNVERIFIABLE / Low Confidence
+    REVIEWING --> PENDING_HUMAN_APPROVAL: 90-100 (All Min Met)
+    PENDING_HUMAN_REVIEW --> PENDING_HUMAN_APPROVAL: Human Review PASS
+    PENDING_HUMAN_APPROVAL --> APPROVED: Human Approval
+    APPROVED --> EXPORTING: License == PRODUCTION_ELIGIBLE
+    EXPORTING --> RELEASED: File + Checksum Valid
+    EXPORTING --> APPROVED: EXPORT_FAILED (Retryable)
 ```
 
-* **Claiming & Chống trùng lặp**: Worker local claim job/scene bằng câu lệnh SQLite nguyên tử (`UPDATE ... WHERE status IN ('PENDING','RETRYABLE') AND locked_by IS NULL`).
-* **Heartbeat & Stale Lock**: Worker cập nhật `heartbeat_at` mỗi `15s`. Khi app khởi động lại sau crash, các tác vụ `RUNNING` có `heartbeat_at` quá `120s` được giải phóng lock để resume an toàn.
-* **Fanpage Config Snapshot**: Mỗi Job đọc `config_snapshot_json` của chính nó; sửa `fanpage_configs` không ảnh hưởng Job cũ.
+* **Tách Human Review vs Human Approval**: `HUMAN_REVIEW` lưu trong `qc_reports` (không tự tạo `APPROVED`); `APPROVED | REJECTED` lưu trong `approval_records`.
+* **License & Export Gate**: `APPROVED` không đồng nghĩa `PRODUCTION_ELIGIBLE` (`INTERNAL_TEST | PRODUCTION_ELIGIBLE | BLOCKED`); không ghi đè `VideoVersion` đã `RELEASED`.
+
+---
+
+## 5. Worker Fencing (`lease_generation`)
+* `claimNextJob` tăng `lease_generation + 1`; mọi thao tác ghi (`heartbeatJob`, `updateJobStageWithLease`, commit kết quả) đều kiểm tra `workerId + lease_generation` trong transaction.
+* **Acceptance Tests**: Worker A (`gen=1`) -> stale recovery sau `120s` -> Worker B (`gen=2`) -> Worker A commit muộn bị từ chối, Worker B commit thành công (`VERIFIED` ở Phase 7A).

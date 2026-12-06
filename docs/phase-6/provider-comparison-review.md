@@ -13,3 +13,9 @@
 4. **Rà soát Giấy phép & FFmpeg**:
    * Ghi rõ bản FFmpeg đang cài trên máy là `9.0.2-full_build-www.gyan.dev` (**GPL v3** với `--enable-gpl --enable-version3 --enable-libx264`), phân biệt GPL vs LGPL tùy cấu hình build.
    * Cảnh báo **Edge TTS** chưa có đảm bảo quyền thương mại chính thức, và đề xuất chuyển font từ `Segoe UI` (hệ thống Windows) sang font mở **OFL** (`Be Vietnam Pro` / `Noto Sans`).
+
+---
+
+## 2. Final Hardening
+* Đã chốt **Drizzle ORM + Node 24 `node:sqlite`** (`VERIFIED` từ Phase 7A), bỏ Prisma khỏi lựa chọn ngang hàng.
+* Bổ sung tiêu chí nghiệm thu 10 hành động 2D Rig, phân biệt ASR vs Forced Alignment vs Subtitle Generation, chi tiết build/license FFmpeg `9.0.2-full_build`, và 8 thành phần `inputHash`.

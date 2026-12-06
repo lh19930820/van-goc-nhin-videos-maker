@@ -1,18 +1,54 @@
-# Production Workflow — Quy trình 14 bước (Phase 6)
+# Production Workflow — Quy trình 16 bước (Quality-First 2.0 — Final Consistent)
 
-| Bước | Input | Output | Công nghệ dự kiến | Xử lý lỗi | Kiểm tra kết quả | Duyệt? |
-|---|---|---|---|---|---|---|
-| **1. Topic Input** | Chủ đề/ý tưởng (+ tài liệu tham khảo tùy chọn) | `JobRequest` đã validate | Node.js + Zod | Từ chối input rỗng/quá dài, trả lỗi rõ | Schema validation | Không |
-| **2. Content Research** | `JobRequest` (nếu chủ đề cần dữ kiện thực tế) | `ResearchNotes` + nguồn | `LlmProvider` / Web Search | Bỏ qua có ghi chú nếu thuần chiêm nghiệm; timeout -> retry 1 lần | Có nguồn nếu nêu số liệu | Không |
-| **3. Script Generation** | Chủ đề + `ResearchNotes` | `ScriptDraft` 5 nhịp (`20–34s`) | `LlmProvider` | Retry 2 lần nếu lỗi JSON/schema | Đủ trường `title`, `narration_vi`, `subtitle_text` | Tùy chọn |
-| **4. Script Validation** | `ScriptDraft` | `ValidatedScript` | Rule engine + spell check | Trả về bước 3 kèm lý do nếu sai chính tả/quá dài | Kiểm tra số từ, dấu tiếng Việt, không cắt ý | Có (nếu mở gate) |
-| **5. Storyboard** | `ValidatedScript` + `CharacterProfile` | `Storyboard` 5–6 cảnh | `LlmProvider` | Retry nếu thiếu cảnh/thiếu mô tả hành động | Mọi cảnh map 1-1 với đoạn thoại & có `animationType` | Không |
-| **6. Character & Asset Gen** | `Storyboard` + `official-character-reference.jpg` | Ảnh `16:9` từng cảnh (hoặc nền tối) | `ImageGenerationProvider` | Lỗi `429`/timeout -> tạm dừng scene đó, retry riêng scene | Đủ file ảnh, đúng `16:9`, không chữ/watermark | Không |
-| **7. Animation Gen** | Ảnh cảnh + `animationType` (`2D_RIG` hoặc `AI_I2V`) | Clip `16:9` `30fps` có chuyển động thật | **2D Rig (Node+FFmpeg)** *(đã kiểm chứng)* / `I2V` *(tùy chọn)* | Nếu `I2V` lỗi/méo nhân vật -> fallback có kiểm soát sang `2D_RIG` | Có chuyển động thực sự, 0% biến dạng Concept A | Không |
-| **8. Voice Generation** | `narration_vi` | `voice.mp3` | **Edge TTS `vi-VN-NamMinhNeural` (`rate=0%`)** | Lỗi `1006` -> retry backoff tối đa 3 lần; vẫn lỗi -> `FAILED_VOICE` | File > 0 bytes, `ffprobe` đọc được, không cắt câu | Không |
-| **9. Subtitle Generation** | `voice.mp3` + `subtitle_text` | `subtitles.srt` | `silencedetect` / `SpeechAlignmentProvider` | Lỗi alignment -> báo lỗi rõ, không chia đều thời gian | Timestamp tăng dần `0..duration`, giữ nguyên dấu | Không |
-| **10. Music Selection** | Mood của kịch bản | `music.mp3` + `licenseMetadata` | `MusicLibraryProvider` | Không có nhạc hợp lệ bản quyền -> xuất bản không nhạc (ghi `WARN`) | Có record nguồn & quyền thương mại | Không |
-| **11. Video Composition** | Clips cảnh + `voice.mp3` + `subtitles.srt` + `music` | `temp-reel.mp4` (`1080×1920`, 30fps) | **FFmpeg** *(đã kiểm chứng)* | Lỗi render -> giữ log & tài sản trung gian | Render exit code 0, file non-empty | Không |
-| **12. Quality Control** | `temp-reel.mp4` + `QcConfig` | `QcReport` (`PASS`/`FAIL`) | `ffprobe` + `ffmpeg` (`volumedetect`, `blackdetect`, `freezedetect`) | `FAIL` -> không promote, báo rõ cảnh/tiêu chí lỗi | Đạt 10/10 tiêu chí QC | Không |
-| **13. Preview & Approval** | `temp-reel.mp4` + `QcReport` | `APPROVED` / `REJECTED` (kèm scene cần sửa) | Dashboard Preview *(Phase 7+)* | Nếu Reject cảnh N -> quay lại bước 6/7 chỉ cho cảnh N | Người dùng xem và bấm duyệt | **Bắt buộc** |
-| **14. Export** | Video đã `APPROVED` | `final-reel.mp4` sẵn sàng đăng thủ công | Local/Cloud Storage | Lỗi copy/promote -> retry | File cuối khớp hash `temp-reel.mp4` | Không |
+> **Trạng thái**: **`READY_FOR_USER_REVIEW`** *(Không viết code, không đổi công nghệ đã khóa).*
+
+---
+
+## 1. Phân tách Trạng thái 7 Tầng (Không gom chung enum)
+* **Job**: `PENDING` | `RUNNING` | `QC_RUNNING` | `REVIEWING` | `NEEDS_IMPROVEMENT` | `PENDING_HUMAN_REVIEW` | `PENDING_HUMAN_APPROVAL` | `APPROVED` | `EXPORTING` | `RELEASED` | `HARD_REJECTED` | `FAILED` | `CANCELLED`
+  * *Transition Export*: `APPROVED` -> kiểm tra `PRODUCTION_ELIGIBLE` -> `EXPORTING` -> `RELEASED` (nếu export thất bại, **không** chuyển `RELEASED`; không tự động `APPROVED` hoặc `RELEASED`).
+* **Automated QC (`qc_reports`, `report_type = 'AUTOMATED_QC'`)**: `AUTOMATED_PASS` | `AUTOMATED_FAIL` | `WARNING` | `MANUAL_REVIEW` *(không tự tạo `APPROVED`)*.
+* **AI Independent Reviewer (`qc_reports`, `report_type = 'AI_INDEPENDENT_REVIEW'`)**: `PASS` | `NEEDS_IMPROVEMENT` | `HARD_REJECTED` | `PENDING_HUMAN_REVIEW` *(khi thiếu evidence hoặc confidence thấp — không dùng `MANUAL_REVIEW` cho AI Reviewer)*.
+* **Human Review (`qc_reports`, `report_type = 'HUMAN_REVIEW'`)**: `PASS` | `NEEDS_IMPROVEMENT` | `HARD_REJECTED` *(không tự quyết định `APPROVED`)*.
+* **Human Approval (`approval_records.decision`)**: `APPROVED` | `REJECTED` *(liên kết chặt `script_version_id`, `video_version_id`, `qc_report_id`)*.
+* **Revision**: `IMPROVING` | `STALLED` | `MAX_ROUNDS_EXCEEDED` | `RESOLVED` | `FAILED`.
+* **Export Status (`video_versions.export_status`)**: `NOT_EXPORTED` | `EXPORTING` | `EXPORT_FAILED` | `RELEASED`.
+* **License Eligibility**: `INTERNAL_TEST` | `PRODUCTION_ELIGIBLE` | `BLOCKED` *(`APPROVED` không đồng nghĩa `PRODUCTION_ELIGIBLE`)*.
+
+---
+
+## 2. Quy trình 16 bước chi tiết
+
+| Bước | Input -> Output | Công nghệ & Trạng thái | Xử lý lỗi & Acceptance Criteria | Gate |
+|---|---|---|---|---|
+| **1. Topic Input** | Chủ đề -> `JobRequest` | Zod + Node.js (`VERIFIED`) | Schema check; từ chối rỗng | Auto |
+| **2. Content Research** | `JobRequest` -> `ResearchNotes` | `LlmProvider` (`PROPOSED`) | Timeout -> retry 1 lần; có nguồn nếu nêu số liệu | Auto |
+| **3. Script Generation** | Chủ đề -> `ScriptDraft` (5 nhịp) | `LlmProvider` + `vgn-script-v1.1` (`PARTIALLY_VERIFIED`) | Bounded retry; valid `ScriptContentSchema` | Auto |
+| **4. Script Validation** | `ScriptDraft` -> `ValidatedScript` | `ScriptQualityValidator` (`VERIFIED`) | `VALIDATION_ERROR` -> `BLOCK`; `QUALITY_WARNING` chỉ tiếp tục nếu đạt blocking criteria; không tạo Storyboard trước khi qua validation | **Bắt buộc** |
+| **5. Storyboard** | `ValidatedScript` -> `Storyboard` (5–6 cảnh) | `LlmProvider` (`PROPOSED`) | Map 1-1 thoại & `animationMode` | Auto |
+| **6. Character & Asset Gen** | `Storyboard` + `official-character-reference.jpg` -> Ảnh `16:9` | `ImageGenerationProvider` (`PARTIALLY_VERIFIED`) | `429` -> dừng scene, retry riêng scene; không chữ/watermark | Auto |
+| **7. Animation Gen** | Ảnh cảnh -> Clip `16:9` `30fps` | **2D Rig** (`PARTIALLY_VERIFIED`) / **AI I2V** (`BLOCKED`) | Chỉ kiểm tra geometry/frame; không cam kết 0% méo khi chưa test | Auto |
+| **8. Voice Generation** | `narration_vi` -> `voice.mp3` | **Edge TTS `vi-VN-NamMinhNeural` `rate=0%`** (`PARTIALLY_VERIFIED`) | Lỗi `1006` -> retry `<= 3` lần; `ffprobe` đọc được | Auto |
+| **9. Subtitle Alignment & Gen** | `voice.mp3` + `subtitle_text` -> `subtitles.srt` | **Forced Alignment** (`PROPOSED`) + **Manual Adjustment** (`PROPOSED`) | Giữ nguyên nội dung & dấu tiếng Việt `ScriptVersion`; không thiếu/thêm câu; timestamp trong audio; confidence thấp/thiếu evidence -> `MANUAL_REVIEW`; ASR != Forced Alignment | Tùy chọn |
+| **10. Music Selection** | Mood -> `music.mp3` + `license_evidence` | `MusicLibraryProvider` (`BLOCKED`) | Thiếu license -> `INTERNAL_TEST` (không nhạc) | Auto |
+| **11. Video Composition** | Clips + `voice.mp3` + `subtitles.srt` -> `temp-reel.mp4` | **FFmpeg** (`VERIFIED`) | Chỉ tổng hợp/mix/subtitles (không phải character animation) | Auto |
+| **12. Automated QC** | `temp-reel.mp4` -> `QcReport` (10 nhóm) | `ffprobe` + `ffmpeg` (`PARTIALLY_VERIFIED`) | `AUTOMATED_FAIL` chặn ngay; `MANUAL_REVIEW` khi cần; không tự tạo `APPROVED` | Auto |
+| **13. Independent Quality Review** | `temp-reel.mp4` + `QcReport` + Evidence -> `QualityReviewReport` | `IndependentReviewer` (`PROPOSED`) | Chấm 7 category (100đ), kiểm tra Minimum & Hard-Fail; thiếu evidence/confidence thấp -> `PENDING_HUMAN_REVIEW` | Auto |
+| **14. Quality Improvement Loop** | `QualityReviewReport` -> Targeted Revision | Backend Orchestrator (`PROPOSED`) | `maxRevisionRounds = 3`; chỉ sửa thành phần lỗi; stall detection; không tự `APPROVE` | Auto |
+| **15. Human Approval** | `temp-reel.mp4` + `QualityReviewReport` + `QcReport` -> `ApprovalRecord` | Dashboard (`PROPOSED`) | Khớp `script_version_id`, `video_version_id`, `qc_report_id` | **Bắt buộc** |
+| **16. Export (Release Gate)** | Video `APPROVED` -> `final-reel.mp4` | Storage (`VERIFIED`) | Chỉ chuyển `RELEASED` khi `APPROVED` + `PRODUCTION_ELIGIBLE` + file tồn tại/đọc được/checksum hợp lệ; lỗi ghi `EXPORT_FAILED` & retry không ghi đè bản `RELEASED` | **Bắt buộc** |
+
+---
+
+## 3. Bảng đối chiếu Cross-Document (`Workflow -> DB -> Roadmap -> Evidence`)
+
+| Workflow Step | Database Table | Roadmap Phase | Acceptance Evidence |
+|---|---|---|---|
+| 1. Topic Input | `reel_jobs` | 7A (`VERIFIED`) | Zod validation + `idempotency_key` |
+| 2–4. Research, Script, Validation | `script_versions`, `provider_usage_records` | 7B.1 (`VERIFIED` code / `NOT VERIFIED` real LLM) | `ScriptContentSchema` + `ScriptQualityValidator` (`Bắt buộc`) |
+| 5–6. Storyboard & Visual Assets | `scene_records`, `scene_attempts`, `asset_records` | 7B.2, 7C.3 (`PROPOSED`) | Segment mapping, Concept A, `16:9`, Manual review |
+| 7. Animation (10 actions) | `scene_attempts`, `asset_records` | 7C.1–7C.2 (`PARTIALLY_VERIFIED`) | Geometry, joint/motion continuity, no jitter, frame evidence |
+| 8–9. Voice & Subtitles | `audio_assets`, `asset_records` | 7B.3 (`PARTIALLY_VERIFIED`) | Decode, loudness, diacritics, sync evidence, `MANUAL_REVIEW` fallback |
+| 10–11. Music & Composition | `video_versions`, `video_asset_usages` | 7C.4 (`VERIFIED` FFmpeg) | `ffprobe` `1080×1920` `30fps` H.264/AAC |
+| 12–14. QC, Reviewer, Loop | `qc_reports`, `revision_attempts`, `provider_usage_records` | 7C.5–7C.7 (`PROPOSED`) | 10 QC checks, 100-pt rubric, `maxRevisionRounds=3` |
+| 15–16. Approval & Export | `approval_records`, `video_versions`, `reel_jobs` | 7D (`PROPOSED`) | Transaction Gate + `PRODUCTION_ELIGIBLE` + `RELEASED` |

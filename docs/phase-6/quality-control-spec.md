@@ -99,3 +99,9 @@ Mỗi lần chạy QC phải xuất bản ghi `QcReport` gồm đầy đủ các
   * `APPROVED`: Tất cả điều kiện bắt buộc đạt `AUTOMATED_PASS` và **không còn** `MANUAL_REVIEW` hay `WARNING` chưa xử lý.
   * `REJECTED`: Có ít nhất 1 nhóm `AUTOMATED_FAIL`.
   * `PENDING_REVIEW`: Không có `AUTOMATED_FAIL`, nhưng còn `WARNING` hoặc `MANUAL_REVIEW` chờ người dùng duyệt.
+
+---
+
+## 4. Tích hợp VGN Quality Standard 2.0
+* Kết hợp với **100-Point Rubric** tại [vgn-quality-standard-v2.md](../quality/vgn-quality-standard-v2.md) và **11 Critical Hard-Fail Rules** (`REJECTED` ngay bất kể tổng điểm).
+* Ngưỡng tổng điểm: `95–100` (`EXCELLENT`), `90–94` (`GOOD`), `80–89` (`NEEDS_IMPROVEMENT`), `< 80` (`REJECTED`), và mọi Category phải đạt tối thiểu `Minimum`.
