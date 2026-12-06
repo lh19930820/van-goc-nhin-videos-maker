@@ -1,0 +1,303 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { asc, eq, sql } from 'drizzle-orm';
+import type { AppDatabase, SqliteClient } from '../db/client.js';
+import { jobEventLogs, reelJobs, scriptVersions } from '../db/schema.js';
+import { ScriptQualityReport, ScriptQualityValidator } from '../domain/script-quality-validator.js';
+import {
+  ScriptContent,
+  ScriptContentSchema,
+  TopicInput,
+  TopicInputSchema
+} from '../domain/script-schemas.js';
+import { LlmProvider, ProviderError, RetryPolicy } from '../ports/providers.js';
+import { buildVgnScriptPrompt, VGN_SCRIPT_PROMPT_VERSION } from '../prompts/vgn-script-prompt.js';
+
+export class ScriptService {
+  private readonly validator = new ScriptQualityValidator();
+
+  constructor(
+    private readonly db: AppDatabase,
+    private readonly sqlite: SqliteClient,
+    private readonly llmProvider: LlmProvider
+  ) {}
+
+  async generateScript(
+    jobId: string,
+    rawInput: TopicInput,
+    options: { retryPolicy?: RetryPolicy; modelVersion?: string } = {}
+  ): Promise<{
+    scriptVersion: typeof scriptVersions.$inferSelect;
+    content: ScriptContent;
+    quality: ScriptQualityReport;
+  }> {
+    const input = TopicInputSchema.parse(rawInput);
+    const job = this.db.select().from(reelJobs).where(eq(reelJobs.id, jobId)).get();
+    if (!job) {
+      throw new Error(`ReelJob not found: ${jobId}`);
+    }
+
+    const prompt = buildVgnScriptPrompt(input);
+    const policy: RetryPolicy = options.retryPolicy ?? { maxRetries: 2, timeoutMs: 15000, backoffMs: 100 };
+
+    let rawResult: unknown;
+    let lastErr: unknown;
+    for (let attempt = 0; attempt <= policy.maxRetries; attempt++) {
+      try {
+        rawResult = await this.llmProvider.generateStructured({
+          prompt,
+          schemaName: 'ScriptContentSchema',
+          policy
+        });
+        lastErr = undefined;
+        break;
+      } catch (err) {
+        lastErr = err;
+        const isRetryable = err instanceof ProviderError && err.category === 'RETRYABLE_TRANSIENT';
+        if (!isRetryable || attempt === policy.maxRetries) {
+          throw err;
+        }
+        if (policy.backoffMs > 0) {
+          await new Promise((r) => setTimeout(r, policy.backoffMs * (attempt + 1)));
+        }
+      }
+    }
+    if (lastErr) throw lastErr;
+
+    const parsed = ScriptContentSchema.safeParse(rawResult);
+    if (!parsed.success) {
+      throw new ProviderError(
+        'VALIDATION_ERROR',
+        this.llmProvider.name,
+        `Invalid script output: ${parsed.error.issues.map((i) => i.message).join('; ')}`
+      );
+    }
+
+    const content = parsed.data;
+    const quality = this.validator.validate(content, input.targetDurationSeconds);
+    if (quality.status === 'VALIDATION_ERROR') {
+      throw new ProviderError(
+        'VALIDATION_ERROR',
+        this.llmProvider.name,
+        `Script failed quality validation: ${quality.issues.map((i) => i.message).join('; ')}`
+      );
+    }
+
+    const narrationVi = content.segments.map((s) => s.text).join(' ');
+    const inputHash = createHash('sha256')
+      .update(JSON.stringify({ prompt, content }), 'utf8')
+      .digest('hex');
+
+    const scriptVersion = this.insertNewVersion(jobId, {
+      title: content.title,
+      narrationVi,
+      subtitleText: narrationVi,
+      estimatedDurationS: content.estimatedDurationSeconds,
+      contentJson: JSON.stringify(content),
+      promptVersion: VGN_SCRIPT_PROMPT_VERSION,
+      providerName: this.llmProvider.name,
+      modelVersion: options.modelVersion ?? 'default',
+      inputHash
+    });
+
+    return { scriptVersion, content, quality };
+  }
+
+  getScriptVersions(jobId: string) {
+    return this.db
+      .select()
+      .from(scriptVersions)
+      .where(eq(scriptVersions.jobId, jobId))
+      .orderBy(asc(scriptVersions.version))
+      .all();
+  }
+
+  getScriptVersionDetail(scriptVersionId: string) {
+    const row = this.db.select().from(scriptVersions).where(eq(scriptVersions.id, scriptVersionId)).get();
+    if (!row) return null;
+    return {
+      ...row,
+      content: row.contentJson ? (JSON.parse(row.contentJson) as ScriptContent) : null
+    };
+  }
+
+  createRevisedVersion(scriptVersionId: string, revisedContent: ScriptContent) {
+    const base = this.db.select().from(scriptVersions).where(eq(scriptVersions.id, scriptVersionId)).get();
+    if (!base) {
+      throw new Error(`ScriptVersion not found: ${scriptVersionId}`);
+    }
+
+    const content = ScriptContentSchema.parse(revisedContent);
+    const narrationVi = content.segments.map((s) => s.text).join(' ');
+    const inputHash = createHash('sha256').update(JSON.stringify(content), 'utf8').digest('hex');
+
+    return this.insertNewVersion(base.jobId, {
+      title: content.title,
+      narrationVi,
+      subtitleText: narrationVi,
+      estimatedDurationS: content.estimatedDurationSeconds,
+      contentJson: JSON.stringify(content),
+      promptVersion: base.promptVersion ?? VGN_SCRIPT_PROMPT_VERSION,
+      providerName: 'manual-revision',
+      modelVersion: 'human-edited',
+      inputHash
+    });
+  }
+
+  approveScriptVersion(scriptVersionId: string) {
+    this.sqlite.exec('BEGIN IMMEDIATE');
+    try {
+      const row = this.db.select().from(scriptVersions).where(eq(scriptVersions.id, scriptVersionId)).get();
+      if (!row) throw new Error(`ScriptVersion not found: ${scriptVersionId}`);
+      if (row.status === 'APPROVED') {
+        throw new Error(`ScriptVersion ${scriptVersionId} is already APPROVED and immutable`);
+      }
+      if (row.status === 'REJECTED') {
+        throw new Error(`Cannot approve REJECTED ScriptVersion ${scriptVersionId}; create a revised version instead`);
+      }
+
+      this.db
+        .update(scriptVersions)
+        .set({ status: 'APPROVED', isApproved: true })
+        .where(eq(scriptVersions.id, scriptVersionId))
+        .run();
+
+      this.db
+        .insert(jobEventLogs)
+        .values({
+          id: randomUUID(),
+          jobId: row.jobId,
+          sceneIndex: null,
+          stage: 'SCRIPT_APPROVAL',
+          level: 'INFO',
+          message: `Approved script_version v${row.version} (${scriptVersionId})`,
+          createdAt: new Date().toISOString()
+        })
+        .run();
+
+      const updated = this.db.select().from(scriptVersions).where(eq(scriptVersions.id, scriptVersionId)).get()!;
+      this.sqlite.exec('COMMIT');
+      return updated;
+    } catch (err) {
+      try {
+        this.sqlite.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  }
+
+  rejectScriptVersion(scriptVersionId: string, reason?: string) {
+    this.sqlite.exec('BEGIN IMMEDIATE');
+    try {
+      const row = this.db.select().from(scriptVersions).where(eq(scriptVersions.id, scriptVersionId)).get();
+      if (!row) throw new Error(`ScriptVersion not found: ${scriptVersionId}`);
+      if (row.status === 'APPROVED') {
+        throw new Error(`Cannot reject APPROVED ScriptVersion ${scriptVersionId}; create a revised version instead`);
+      }
+
+      this.db
+        .update(scriptVersions)
+        .set({ status: 'REJECTED', isApproved: false })
+        .where(eq(scriptVersions.id, scriptVersionId))
+        .run();
+
+      this.db
+        .insert(jobEventLogs)
+        .values({
+          id: randomUUID(),
+          jobId: row.jobId,
+          sceneIndex: null,
+          stage: 'SCRIPT_APPROVAL',
+          level: 'WARN',
+          message: `Rejected script_version v${row.version}${reason ? `: ${reason}` : ''}`,
+          createdAt: new Date().toISOString()
+        })
+        .run();
+
+      const updated = this.db.select().from(scriptVersions).where(eq(scriptVersions.id, scriptVersionId)).get()!;
+      this.sqlite.exec('COMMIT');
+      return updated;
+    } catch (err) {
+      try {
+        this.sqlite.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  }
+
+  private insertNewVersion(
+    jobId: string,
+    data: {
+      title: string;
+      narrationVi: string;
+      subtitleText: string;
+      estimatedDurationS: number;
+      contentJson: string;
+      promptVersion: string;
+      providerName: string;
+      modelVersion: string;
+      inputHash: string;
+    }
+  ) {
+    this.sqlite.exec('BEGIN IMMEDIATE');
+    try {
+      const maxRow = this.db
+        .select({ maxVer: sql<number>`COALESCE(MAX(${scriptVersions.version}), 0)` })
+        .from(scriptVersions)
+        .where(eq(scriptVersions.jobId, jobId))
+        .get();
+
+      const nextVersion = (maxRow?.maxVer ?? 0) + 1;
+      const id = randomUUID();
+      const now = new Date().toISOString();
+
+      this.db
+        .insert(scriptVersions)
+        .values({
+          id,
+          jobId,
+          version: nextVersion,
+          title: data.title,
+          narrationVi: data.narrationVi,
+          subtitleText: data.subtitleText,
+          estimatedDurationS: data.estimatedDurationS,
+          isApproved: false,
+          status: 'DRAFT',
+          contentJson: data.contentJson,
+          promptVersion: data.promptVersion,
+          providerName: data.providerName,
+          modelVersion: data.modelVersion,
+          inputHash: data.inputHash,
+          createdAt: now
+        })
+        .run();
+
+      this.db
+        .insert(jobEventLogs)
+        .values({
+          id: randomUUID(),
+          jobId,
+          sceneIndex: null,
+          stage: 'SCRIPT_GENERATION',
+          level: 'INFO',
+          message: `Created script_version v${nextVersion} (${id})`,
+          createdAt: now
+        })
+        .run();
+
+      const created = this.db.select().from(scriptVersions).where(eq(scriptVersions.id, id)).get()!;
+      this.sqlite.exec('COMMIT');
+      return created;
+    } catch (err) {
+      try {
+        this.sqlite.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  }
+}

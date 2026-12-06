@@ -1,0 +1,63 @@
+import { z } from 'zod';
+import { AnimationModeSchema } from './schemas.js';
+
+export const AnimationActionIdSchema = z.enum([
+  'idle_breathing',
+  'walking',
+  'running',
+  'sitting',
+  'pointing',
+  'head_nod',
+  'head_turn',
+  'bowing',
+  'thinking',
+  'disappointed'
+]);
+export type AnimationActionId = z.infer<typeof AnimationActionIdSchema>;
+
+export const CharacterProfileSchema = z.object({
+  id: z.string().min(1),
+  name: z.string().min(1),
+  referenceImagePath: z.string().min(1),
+  styleSummary: z.string().min(1)
+});
+export type CharacterProfile = z.infer<typeof CharacterProfileSchema>;
+
+export const OFFICIAL_CONCEPT_A_PROFILE: CharacterProfile = {
+  id: 'concept-a-official-v1',
+  name: 'Stickman Concept A',
+  referenceImagePath: 'assets/characters/official/reference/official-character-reference.jpg',
+  styleSummary:
+    '2D pure black-and-white minimalist round-head stickman, single black ink line body, mitten hands, flat semi-circle feet, dark charcoal background with subtle warm amber lighting'
+};
+
+export const StoryboardSceneSchema = z.object({
+  sceneIndex: z.number().int().nonnegative(),
+  title: z.string().trim().min(1),
+  purpose: z.string().trim().min(1),
+  dialogueText: z.string().trim().min(1),
+  sourceSegmentIndexes: z.array(z.number().int().nonnegative()).min(1),
+  estimatedDurationSeconds: z.number().finite().positive(),
+  visualDescription: z.string().trim().min(5),
+  characterAction: AnimationActionIdSchema,
+  characterExpression: z.string().trim().min(1),
+  cameraDirection: z.string().trim().min(1),
+  backgroundDescription: z.string().trim().min(3),
+  lightingDescription: z.string().trim().min(3),
+  animationMode: AnimationModeSchema.default('2D_RIG'),
+  animationPrompt: z.string().trim().min(3),
+  transitionToNext: z.string().trim().min(1),
+  continuityNotes: z.string().trim().min(1)
+});
+export type StoryboardScene = z.infer<typeof StoryboardSceneSchema>;
+
+export const StoryboardSchema = z.object({
+  storyboardVersion: z.number().int().positive(),
+  jobId: z.string().min(1),
+  scriptVersionId: z.string().min(1),
+  characterProfileId: z.string().min(1),
+  totalScenes: z.number().int().min(5).max(6),
+  estimatedDurationSeconds: z.number().finite().positive(),
+  scenes: z.array(StoryboardSceneSchema).min(5).max(6)
+});
+export type Storyboard = z.infer<typeof StoryboardSchema>;
