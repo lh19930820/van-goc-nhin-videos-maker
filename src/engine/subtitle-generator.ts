@@ -1,0 +1,249 @@
+import { z } from 'zod';
+import { AlignedSegment, SpeechAlignmentResult, SpeechAlignmentResultSchema } from '../domain/audio-schemas.js';
+import { HookTitle, HookTitleSchema } from '../domain/hook-title-schemas.js';
+
+export const EmphasisTextOverlaySchema = z
+  .object({
+    text: z.string().trim().min(1),
+    startTime: z.number().finite().nonnegative(),
+    endTime: z.number().finite().positive(),
+    x: z.number().finite().min(80).max(1000).default(540),
+    y: z.number().finite().min(340).max(1390).default(440),
+    motion: z.enum(['static', 'fade', 'scroll_left', 'scroll_up']).default('static'),
+    speedPxPerSec: z.number().finite().nonnegative().max(400).default(60),
+  })
+  .refine((v) => v.endTime > v.startTime, {
+    message: 'EmphasisTextOverlay endTime must be > startTime',
+  });
+export type EmphasisTextOverlay = z.infer<typeof EmphasisTextOverlaySchema>;
+
+export interface SubtitleOptions {
+  maxCharsPerLine?: number;
+  maxLines?: number;
+  maxOverlapToleranceS?: number;
+  fontSize?: number;
+  marginV?: number;
+  marginH?: number;
+  emphasisOverlays?: EmphasisTextOverlay[];
+  hookTitle?: HookTitle;
+}
+
+export interface SubtitleCue {
+  index: number;
+  startTime: number;
+  endTime: number;
+  text: string;
+  lines: string[];
+}
+
+function formatAssTimestamp(seconds: number): string {
+  const totalCs = Math.max(0, Math.round(seconds * 100));
+  const cs = totalCs % 100;
+  const totalS = Math.floor(totalCs / 100);
+  const s = totalS % 60;
+  const totalM = Math.floor(totalS / 60);
+  const m = totalM % 60;
+  const h = Math.floor(totalM / 60);
+  return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}.${String(cs).padStart(2, '0')}`;
+}
+
+function formatSrtTimestamp(seconds: number): string {
+  const totalMs = Math.max(0, Math.round(seconds * 1000));
+  const ms = totalMs % 1000;
+  const totalS = Math.floor(totalMs / 1000);
+  const s = totalS % 60;
+  const totalM = Math.floor(totalS / 60);
+  const m = totalM % 60;
+  const h = Math.floor(totalM / 60);
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')},${String(ms).padStart(3, '0')}`;
+}
+
+export function wrapVietnameseLines(
+  text: string,
+  maxCharsPerLine = 32,
+  maxLines = 2,
+): string[] {
+  const normalized = text.normalize('NFC').replace(/\s+/g, ' ').trim();
+  if (!normalized) return [];
+
+  const words = normalized.split(' ');
+  const lines: string[] = [];
+  let current = '';
+
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (candidate.length <= maxCharsPerLine || !current) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = word;
+    }
+  }
+  if (current) {
+    lines.push(current);
+  }
+
+  if (lines.length <= maxLines) {
+    return lines;
+  }
+
+  // Re-balance into maxLines without dropping words
+  const balanced: string[] = [];
+  const perLine = Math.ceil(words.length / maxLines);
+  for (let i = 0; i < maxLines; i++) {
+    const slice = words.slice(i * perLine, (i + 1) * perLine);
+    if (slice.length > 0) {
+      balanced.push(slice.join(' '));
+    }
+  }
+  return balanced;
+}
+
+export class SubtitleGenerator {
+  /**
+   * Builds validated subtitle cues strictly from SpeechAlignmentResult timestamps.
+   * Never estimates timestamps from character counts.
+   */
+  buildCues(
+    alignment: SpeechAlignmentResult,
+    options: SubtitleOptions = {},
+  ): SubtitleCue[] {
+    const parsed = SpeechAlignmentResultSchema.parse(alignment);
+    const maxCharsPerLine = options.maxCharsPerLine ?? 32;
+    const maxLines = options.maxLines ?? 2;
+    const maxOverlapToleranceS = options.maxOverlapToleranceS ?? 0.05;
+
+    const cues: SubtitleCue[] = [];
+    let prevEnd = 0;
+
+    for (let i = 0; i < parsed.segments.length; i++) {
+      const seg: AlignedSegment = parsed.segments[i]!;
+      if (seg.startTime < 0 || seg.endTime <= seg.startTime) {
+        throw new Error(
+          `SubtitleGenerator: Invalid timestamps at segment ${seg.segmentIndex} (${seg.startTime} -> ${seg.endTime})`,
+        );
+      }
+      if (i > 0 && seg.startTime < prevEnd - maxOverlapToleranceS) {
+        throw new Error(
+          `SubtitleGenerator: Unreasonable timestamp overlap at segment ${seg.segmentIndex} (start ${seg.startTime} < prevEnd ${prevEnd})`,
+        );
+      }
+
+      const startTime = i > 0 && seg.startTime < prevEnd ? prevEnd : seg.startTime;
+      const endTime = Math.max(startTime + 0.05, seg.endTime);
+      prevEnd = endTime;
+
+      const lines = wrapVietnameseLines(seg.text, maxCharsPerLine, maxLines);
+      cues.push({
+        index: i + 1,
+        startTime,
+        endTime,
+        text: seg.text.normalize('NFC').trim(),
+        lines,
+      });
+    }
+
+    return cues;
+  }
+
+  /**
+   * Generates ASS subtitle content configured for 1080x1920 vertical Reels
+   * with safe bottom margin >= 527px (MarginV = 540 default).
+   */
+  toAss(alignment: SpeechAlignmentResult, options: SubtitleOptions = {}): string {
+    const cues = this.buildCues(alignment, options);
+    const fontSize = options.fontSize ?? 50;
+    const marginV = options.marginV ?? 540;
+    const marginH = options.marginH ?? 80;
+    const emphasisOverlays = (options.emphasisOverlays ?? []).map((e) =>
+      EmphasisTextOverlaySchema.parse(e),
+    );
+    const hookTitle = options.hookTitle ? HookTitleSchema.parse(options.hookTitle) : null;
+
+    if (marginV < 527) {
+      throw new Error(
+        `SubtitleGenerator: marginV (${marginV}) violates Facebook Reels safe bottom margin (>= 527px)`,
+      );
+    }
+
+    const header = [
+      '[Script Info]',
+      'ScriptType: v4.00+',
+      'PlayResX: 1080',
+      'PlayResY: 1920',
+      'WrapStyle: 2',
+      'ScaledBorderAndShadow: yes',
+      '',
+      '[V4+ Styles]',
+      'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
+      `Style: Default,Segoe UI,${fontSize},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,2,${marginH},${marginH},${marginV},1`,
+      `Style: Emphasis,Segoe UI,${fontSize + 6},&H0066CCFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,5,${marginH},${marginH},0,1`,
+      `Style: HookTitle,Segoe UI,68,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,4,2,5,${marginH},${marginH},0,1`,
+      '',
+      '[Events]',
+      'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
+    ];
+
+    const events = cues.map((cue) => {
+      const start = formatAssTimestamp(cue.startTime);
+      const end = formatAssTimestamp(cue.endTime);
+      const text = cue.lines.join('\\N');
+      return `Dialogue: 0,${start},${end},Default,,0,0,0,,${text}`;
+    });
+
+    const emphasisEvents = emphasisOverlays.map((ov) => {
+      const start = formatAssTimestamp(ov.startTime);
+      const end = formatAssTimestamp(ov.endTime);
+      const dur = ov.endTime - ov.startTime;
+      const dist = Math.round(ov.speedPxPerSec * dur);
+      const safeText = ov.text.normalize('NFC').replace(/\s+/g, ' ').trim();
+
+      let tag = `\\pos(${ov.x},${ov.y})`;
+      if (ov.motion === 'fade') {
+        tag = `\\pos(${ov.x},${ov.y})\\fad(200,200)`;
+      } else if (ov.motion === 'scroll_left') {
+        const endX = Math.max(80, ov.x - dist);
+        tag = `\\move(${ov.x},${ov.y},${endX},${ov.y})`;
+      } else if (ov.motion === 'scroll_up') {
+        const endY = Math.max(340, ov.y - dist);
+        tag = `\\move(${ov.x},${ov.y},${ov.x},${endY})`;
+      }
+
+      return `Dialogue: 1,${start},${end},Emphasis,,0,0,0,,{${tag}}${safeText}`;
+    });
+
+    const hookEvents: string[] = [];
+    if (hookTitle) {
+      const start = formatAssTimestamp(0);
+      const end = formatAssTimestamp(hookTitle.displayDuration);
+      const lines = wrapVietnameseLines(hookTitle.text, 24, 2);
+      const text = lines.join('\\N');
+      const { x, y } = hookTitle.position;
+      let tag = `\\pos(${x},${y})`;
+      if (hookTitle.animationPreset === 'fade_in_subtle') {
+        tag = `\\pos(${x},${y})\\fad(180,180)`;
+      } else if (hookTitle.animationPreset === 'pop_scale_subtle') {
+        tag = `\\pos(${x},${y})\\fscx92\\fscy92\\t(0,220,\\fscx100\\fscy100)\\fad(120,150)`;
+      } else if (hookTitle.animationPreset === 'slide_up_subtle') {
+        tag = `\\move(${x},${y + 20},${x},${y},0,220)\\fad(150,150)`;
+      }
+      hookEvents.push(`Dialogue: 2,${start},${end},HookTitle,,0,0,0,,{${tag}}${text}`);
+    }
+
+    return [...header, ...events, ...emphasisEvents, ...hookEvents, ''].join('\n');
+  }
+
+  /**
+   * Generates UTF-8 SRT subtitle content from SpeechAlignmentResult.
+   */
+  toSrt(alignment: SpeechAlignmentResult, options: SubtitleOptions = {}): string {
+    const cues = this.buildCues(alignment, options);
+    return cues
+      .map(
+        (cue) =>
+          `${cue.index}\n${formatSrtTimestamp(cue.startTime)} --> ${formatSrtTimestamp(cue.endTime)}\n${cue.lines.join('\n')}`,
+      )
+      .join('\n\n')
+      .concat('\n');
+  }
+}

@@ -1,0 +1,409 @@
+{
+  "approvedScript": "Đôi khi, chúng ta nghĩ rằng im lặng là cách tốt nhất để giữ gìn một mối quan hệ. Nhưng có những điều, nếu cứ giữ mãi trong lòng sẽ khiến khoảng cách giữa hai người ngày càng lớn. Một lời chia sẻ chân thành, đôi khi còn quý giá hơn hàng nghìn lời xin lỗi.",
+  "rawAsrTranscript": "Đôi khi, chúng ta nghĩ rằng im lặng là cách tốt nhất để giữ gình một mối quan hệ. Nhưng có những điều, nếu cứ giữ mãi trong lòng sẽ khiến khoảng cách giữa hai người ngày càng lớn. Một lời chia sẻ chân thành, đôi khi còn quý giá hơn hàng nghìn lời xin lỗi.",
+  "correctedTranscript": "Đôi khi, chúng ta nghĩ rằng im lặng là cách tốt nhất để giữ gìn một mối quan hệ. Nhưng có những điều, nếu cứ giữ mãi trong lòng sẽ khiến khoảng cách giữa hai người ngày càng lớn. Một lời chia sẻ chân thành, đôi khi còn quý giá hơn hàng nghìn lời xin lỗi.",
+  "audioDurationS": 16.008,
+  "totalRawWords": 56,
+  "totalScriptWords": 56,
+  "matchedWordCount": 56,
+  "missingFromAsr": [],
+  "extraInAsr": [],
+  "lowConfidenceWords": [
+    {
+      "segmentIndex": 0,
+      "word": "gình",
+      "confidence": 0.5023
+    },
+    {
+      "segmentIndex": 1,
+      "word": "sẽ",
+      "confidence": 0.6399
+    },
+    {
+      "segmentIndex": 1,
+      "word": "hai",
+      "confidence": 0.6923
+    }
+  ],
+  "corrections": [
+    {
+      "segmentIndex": 0,
+      "wordIndex": 14,
+      "rawWord": "gình",
+      "correctedWord": "gìn",
+      "confidence": 0.5023,
+      "reason": "DIACRITIC_OR_SPELLING_MATCH"
+    }
+  ],
+  "timestampIssues": [],
+  "timestampValid": true,
+  "correctedAlignment": {
+    "audioAssetId": "aa-7d2",
+    "scriptVersionId": "sv-7d2",
+    "alignmentProvider": "faster-whisper-local",
+    "modelVersion": "faster-whisper-small",
+    "alignmentLevel": "WORD_LEVEL",
+    "segments": [
+      {
+        "segmentIndex": 0,
+        "text": "Đôi khi, chúng ta nghĩ rằng im lặng là cách tốt nhất để giữ gìn một mối quan hệ.",
+        "startTime": 0,
+        "endTime": 4.4,
+        "words": [
+          {
+            "word": "Đôi",
+            "startTime": 0,
+            "endTime": 0.38,
+            "confidence": 0.783
+          },
+          {
+            "word": "khi,",
+            "startTime": 0.38,
+            "endTime": 0.56,
+            "confidence": 0.9997
+          },
+          {
+            "word": "chúng",
+            "startTime": 0.88,
+            "endTime": 1.04,
+            "confidence": 0.9966
+          },
+          {
+            "word": "ta",
+            "startTime": 1.04,
+            "endTime": 1.24,
+            "confidence": 0.9997
+          },
+          {
+            "word": "nghĩ",
+            "startTime": 1.24,
+            "endTime": 1.44,
+            "confidence": 0.9941
+          },
+          {
+            "word": "rằng",
+            "startTime": 1.44,
+            "endTime": 1.7,
+            "confidence": 0.9992
+          },
+          {
+            "word": "im",
+            "startTime": 1.7,
+            "endTime": 1.92,
+            "confidence": 0.8888
+          },
+          {
+            "word": "lặng",
+            "startTime": 1.92,
+            "endTime": 2.18,
+            "confidence": 0.8876
+          },
+          {
+            "word": "là",
+            "startTime": 2.18,
+            "endTime": 2.34,
+            "confidence": 0.9965
+          },
+          {
+            "word": "cách",
+            "startTime": 2.34,
+            "endTime": 2.52,
+            "confidence": 0.9973
+          },
+          {
+            "word": "tốt",
+            "startTime": 2.52,
+            "endTime": 2.68,
+            "confidence": 0.9763
+          },
+          {
+            "word": "nhất",
+            "startTime": 2.68,
+            "endTime": 2.88,
+            "confidence": 0.9994
+          },
+          {
+            "word": "để",
+            "startTime": 2.88,
+            "endTime": 3.12,
+            "confidence": 0.9937
+          },
+          {
+            "word": "giữ",
+            "startTime": 3.12,
+            "endTime": 3.38,
+            "confidence": 0.9699
+          },
+          {
+            "word": "gìn",
+            "startTime": 3.38,
+            "endTime": 3.54,
+            "confidence": 0.5023
+          },
+          {
+            "word": "một",
+            "startTime": 3.54,
+            "endTime": 3.72,
+            "confidence": 0.9006
+          },
+          {
+            "word": "mối",
+            "startTime": 3.72,
+            "endTime": 3.94,
+            "confidence": 0.8455
+          },
+          {
+            "word": "quan",
+            "startTime": 3.94,
+            "endTime": 4.12,
+            "confidence": 0.9935
+          },
+          {
+            "word": "hệ.",
+            "startTime": 4.12,
+            "endTime": 4.4,
+            "confidence": 0.9948
+          }
+        ]
+      },
+      {
+        "segmentIndex": 1,
+        "text": "Nhưng có những điều, nếu cứ giữ mãi trong lòng sẽ khiến khoảng cách giữa hai người ngày càng lớn.",
+        "startTime": 5.22,
+        "endTime": 10.04,
+        "words": [
+          {
+            "word": "Nhưng",
+            "startTime": 5.22,
+            "endTime": 5.6,
+            "confidence": 0.9845
+          },
+          {
+            "word": "có",
+            "startTime": 5.6,
+            "endTime": 5.74,
+            "confidence": 0.9959
+          },
+          {
+            "word": "những",
+            "startTime": 5.74,
+            "endTime": 5.9,
+            "confidence": 0.9991
+          },
+          {
+            "word": "điều,",
+            "startTime": 5.9,
+            "endTime": 6.1,
+            "confidence": 0.9984
+          },
+          {
+            "word": "nếu",
+            "startTime": 6.5,
+            "endTime": 6.64,
+            "confidence": 0.9968
+          },
+          {
+            "word": "cứ",
+            "startTime": 6.64,
+            "endTime": 6.78,
+            "confidence": 0.9982
+          },
+          {
+            "word": "giữ",
+            "startTime": 6.78,
+            "endTime": 7.02,
+            "confidence": 0.9335
+          },
+          {
+            "word": "mãi",
+            "startTime": 7.02,
+            "endTime": 7.28,
+            "confidence": 0.9463
+          },
+          {
+            "word": "trong",
+            "startTime": 7.28,
+            "endTime": 7.42,
+            "confidence": 0.9197
+          },
+          {
+            "word": "lòng",
+            "startTime": 7.42,
+            "endTime": 7.64,
+            "confidence": 0.9373
+          },
+          {
+            "word": "sẽ",
+            "startTime": 7.64,
+            "endTime": 8.1,
+            "confidence": 0.6399
+          },
+          {
+            "word": "khiến",
+            "startTime": 8.1,
+            "endTime": 8.32,
+            "confidence": 0.9814
+          },
+          {
+            "word": "khoảng",
+            "startTime": 8.32,
+            "endTime": 8.56,
+            "confidence": 0.9256
+          },
+          {
+            "word": "cách",
+            "startTime": 8.56,
+            "endTime": 8.72,
+            "confidence": 0.9989
+          },
+          {
+            "word": "giữa",
+            "startTime": 8.72,
+            "endTime": 9,
+            "confidence": 0.993
+          },
+          {
+            "word": "hai",
+            "startTime": 9,
+            "endTime": 9.18,
+            "confidence": 0.6923
+          },
+          {
+            "word": "người",
+            "startTime": 9.18,
+            "endTime": 9.36,
+            "confidence": 0.995
+          },
+          {
+            "word": "ngày",
+            "startTime": 9.36,
+            "endTime": 9.58,
+            "confidence": 0.9983
+          },
+          {
+            "word": "càng",
+            "startTime": 9.58,
+            "endTime": 9.8,
+            "confidence": 0.9809
+          },
+          {
+            "word": "lớn.",
+            "startTime": 9.8,
+            "endTime": 10.04,
+            "confidence": 0.9981
+          }
+        ]
+      },
+      {
+        "segmentIndex": 2,
+        "text": "Một lời chia sẻ chân thành, đôi khi còn quý giá hơn hàng nghìn lời xin lỗi.",
+        "startTime": 10.94,
+        "endTime": 15.02,
+        "words": [
+          {
+            "word": "Một",
+            "startTime": 10.94,
+            "endTime": 11.38,
+            "confidence": 0.9665
+          },
+          {
+            "word": "lời",
+            "startTime": 11.38,
+            "endTime": 11.54,
+            "confidence": 0.9925
+          },
+          {
+            "word": "chia",
+            "startTime": 11.54,
+            "endTime": 11.78,
+            "confidence": 0.9894
+          },
+          {
+            "word": "sẻ",
+            "startTime": 11.78,
+            "endTime": 12.02,
+            "confidence": 0.9587
+          },
+          {
+            "word": "chân",
+            "startTime": 12.02,
+            "endTime": 12.24,
+            "confidence": 0.9586
+          },
+          {
+            "word": "thành,",
+            "startTime": 12.24,
+            "endTime": 12.4,
+            "confidence": 0.9192
+          },
+          {
+            "word": "đôi",
+            "startTime": 12.8,
+            "endTime": 12.94,
+            "confidence": 0.9728
+          },
+          {
+            "word": "khi",
+            "startTime": 12.94,
+            "endTime": 13.12,
+            "confidence": 0.9996
+          },
+          {
+            "word": "còn",
+            "startTime": 13.12,
+            "endTime": 13.34,
+            "confidence": 0.9942
+          },
+          {
+            "word": "quý",
+            "startTime": 13.34,
+            "endTime": 13.54,
+            "confidence": 0.9134
+          },
+          {
+            "word": "giá",
+            "startTime": 13.54,
+            "endTime": 13.76,
+            "confidence": 0.9863
+          },
+          {
+            "word": "hơn",
+            "startTime": 13.76,
+            "endTime": 13.96,
+            "confidence": 0.9989
+          },
+          {
+            "word": "hàng",
+            "startTime": 13.96,
+            "endTime": 14.16,
+            "confidence": 0.9231
+          },
+          {
+            "word": "nghìn",
+            "startTime": 14.16,
+            "endTime": 14.38,
+            "confidence": 0.9355
+          },
+          {
+            "word": "lời",
+            "startTime": 14.38,
+            "endTime": 14.62,
+            "confidence": 0.9971
+          },
+          {
+            "word": "xin",
+            "startTime": 14.62,
+            "endTime": 14.8,
+            "confidence": 0.7528
+          },
+          {
+            "word": "lỗi.",
+            "startTime": 14.8,
+            "endTime": 15.02,
+            "confidence": 0.9831
+          }
+        ]
+      }
+    ]
+  }
+}
