@@ -1,0 +1,43 @@
+{
+  "sourceAlignmentProvider": "diagnostic-segment-alignment",
+  "voice": {
+    "provider": "edge-tts",
+    "voiceId": "vi-VN-NamMinhNeural",
+    "language": "vi-VN",
+    "rate": "0%",
+    "licenseStatus": "INTERNAL_TEST"
+  },
+  "videoPath": "E:\\make videos\\van-goc-nhin-antigravity-customizations\\assets\\experiments\\diagnostic-7c4-fix\\job-diag-v2.mp4",
+  "cues": [
+    {
+      "sceneIndex": 1,
+      "text": "Đôi khi, một lời nói vô tình của cha mẹ",
+      "startTime": 0,
+      "endTime": 3.1
+    },
+    {
+      "sceneIndex": 2,
+      "text": "có thể khiến con tổn thương rất lâu.",
+      "startTime": 3.2,
+      "endTime": 6.3
+    },
+    {
+      "sceneIndex": 3,
+      "text": "Đứa trẻ thu mình trong im lặng.",
+      "startTime": 6.4,
+      "endTime": 9.5
+    },
+    {
+      "sceneIndex": 4,
+      "text": "Cho đến khi cha mẹ chịu ngồi xuống, lắng nghe",
+      "startTime": 9.6,
+      "endTime": 12.9
+    },
+    {
+      "sceneIndex": 5,
+      "text": "để hiểu nhau hơn mỗi ngày.",
+      "startTime": 13,
+      "endTime": 15.8
+    }
+  ]
+}
