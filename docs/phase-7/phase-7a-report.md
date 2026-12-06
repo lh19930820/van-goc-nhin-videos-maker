@@ -35,3 +35,9 @@
 ## 3. Vấn đề còn tồn tại / Lưu ý
 * Chưa tích hợp TTS, LLM, Image Gen, FFmpeg hay Dashboard (đúng phạm vi Phase 7A — sẽ triển khai từ Phase 7B trở đi).
 * `better-sqlite3` không có prebuilt binary cho Node 24 trên Windows nên đã dùng `node:sqlite` tích hợp sẵn của Node 24 qua Drizzle wrapper; hoạt động ổn định và không cần compiler C++.
+
+---
+
+## 4. Cập nhật Final Hardening
+* Đã bổ sung `0002_fencing.sql` (`lease_generation`), preflight migration safety trong `migrate.ts`, transaction consistency cho `createReelJob` / `retryScene` / `cancelJob`, và lease fencing trong `JobService`.
+* Tổng kết mới nhất: `tsc --noEmit` 0 lỗi, **15/15 tests PASS** (chi tiết tại [phase-7a-final-review.md](phase-7a-final-review.md)).

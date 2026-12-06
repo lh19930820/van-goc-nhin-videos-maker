@@ -155,9 +155,9 @@ describe('Phase 7A — Core Foundation', () => {
       topic: 'Topic HB'
     });
 
-    service.claimNextJob('worker-1', '2026-12-06T00:00:00.000Z');
-    const hbOk = service.heartbeatJob(job.id, 'worker-1', '2026-12-06T00:00:15.000Z');
-    const hbWrongWorker = service.heartbeatJob(job.id, 'worker-2', '2026-12-06T00:00:20.000Z');
+    const claimed = service.claimNextJob('worker-1', '2026-12-06T00:00:00.000Z');
+    const hbOk = service.heartbeatJob(job.id, 'worker-1', claimed!.leaseGeneration, '2026-12-06T00:00:15.000Z');
+    const hbWrongWorker = service.heartbeatJob(job.id, 'worker-2', claimed!.leaseGeneration, '2026-12-06T00:00:20.000Z');
     expect(hbOk).toBe(true);
     expect(hbWrongWorker).toBe(false);
 

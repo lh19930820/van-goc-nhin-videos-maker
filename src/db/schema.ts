@@ -34,6 +34,7 @@ export const reelJobs = sqliteTable(
     status: text('status').notNull(),
     currentStage: text('current_stage').notNull(),
     lockedBy: text('locked_by'),
+    leaseGeneration: integer('lease_generation').notNull().default(0),
     heartbeatAt: text('heartbeat_at'),
     errorMessage: text('error_message'),
     retryCount: integer('retry_count').notNull().default(0),
@@ -61,6 +62,12 @@ export const scriptVersions = sqliteTable(
     subtitleText: text('subtitle_text').notNull(),
     estimatedDurationS: real('estimated_duration_s').notNull(),
     isApproved: integer('is_approved', { mode: 'boolean' }).notNull().default(false),
+    status: text('status').notNull().default('DRAFT'),
+    contentJson: text('content_json'),
+    promptVersion: text('prompt_version'),
+    providerName: text('provider_name'),
+    modelVersion: text('model_version'),
+    inputHash: text('input_hash'),
     createdAt: text('created_at').notNull()
   },
   (t) => [uniqueIndex('uq_script_job_version').on(t.jobId, t.version)]
@@ -191,4 +198,66 @@ export const jobEventLogs = sqliteTable(
     createdAt: text('created_at').notNull()
   },
   (t) => [index('idx_event_job_time').on(t.jobId, t.createdAt)]
+);
+
+export const videoVersions = sqliteTable(
+  'video_versions',
+  {
+    id: text('id').primaryKey(),
+    jobId: text('job_id')
+      .notNull()
+      .references(() => reelJobs.id, { onDelete: 'restrict' }),
+    scriptVersionId: text('script_version_id')
+      .notNull()
+      .references(() => scriptVersions.id, { onDelete: 'restrict' }),
+    storyboardVersionId: text('storyboard_version_id').notNull(),
+    assemblyVersion: integer('assembly_version').notNull(),
+    timelineJson: text('timeline_json').notNull(),
+    outputPath: text('output_path').notNull(),
+    width: integer('width').notNull(),
+    height: integer('height').notNull(),
+    fps: real('fps').notNull(),
+    codec: text('codec').notNull(),
+    pixelFormat: text('pixel_format').notNull(),
+    durationS: real('duration_s').notNull(),
+    fileSizeBytes: integer('file_size_bytes').notNull(),
+    checksumSha256: text('checksum_sha256').notNull(),
+    inputHash: text('input_hash').notNull(),
+    audioStatus: text('audio_status').notNull(),
+    exportStatus: text('export_status').notNull(),
+    createdAt: text('created_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('uq_video_version_job_assembly').on(t.jobId, t.assemblyVersion),
+    index('idx_video_versions_input_hash').on(t.jobId, t.inputHash),
+  ]
+);
+
+export const humanReviewRecords = sqliteTable(
+  'human_review_records',
+  {
+    id: text('id').primaryKey(),
+    videoVersionId: text('video_version_id')
+      .notNull()
+      .references(() => videoVersions.id, { onDelete: 'restrict' }),
+    jobId: text('job_id')
+      .notNull()
+      .references(() => reelJobs.id, { onDelete: 'restrict' }),
+    qcReportId: text('qc_report_id')
+      .notNull()
+      .references(() => qcReports.id, { onDelete: 'restrict' }),
+    reviewStatus: text('review_status').notNull(),
+    reviewerId: text('reviewer_id'),
+    reviewedAt: text('reviewed_at'),
+    rejectionReason: text('rejection_reason'),
+    regenerationFeedback: text('regeneration_feedback'),
+    targetRegenerationStage: text('target_regeneration_stage'),
+    idempotencyKey: text('idempotency_key'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('uq_human_review_video_version').on(t.videoVersionId),
+    index('idx_human_review_job').on(t.jobId, t.createdAt),
+  ]
 );

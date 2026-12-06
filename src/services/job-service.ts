@@ -15,7 +15,22 @@ import {
   FanpageConfigInputSchema,
   JobStatus
 } from '../domain/schemas.js';
-import { assertJobTransition, computeInvalidationOnSceneRetry, InvalidationPlan } from '../domain/state-machine.js';
+import {
+  assertJobTransition,
+  computeInvalidationOnSceneRetry,
+  InvalidationPlan
+} from '../domain/state-machine.js';
+
+function isSqliteUniqueConstraintError(err: unknown): boolean {
+  if (err && typeof err === 'object') {
+    const e = err as { errcode?: number; code?: string; message?: string };
+    if (e.errcode === 2067) return true;
+    if (e.code === 'ERR_SQLITE_ERROR' && typeof e.message === 'string' && e.message.includes('UNIQUE constraint failed')) {
+      return true;
+    }
+  }
+  return false;
+}
 
 export class JobService {
   constructor(
@@ -52,62 +67,84 @@ export class JobService {
 
   createReelJob(rawInput: CreateReelJobInput) {
     const input = CreateReelJobInputSchema.parse(rawInput);
-
-    const existing = this.db
-      .select()
-      .from(reelJobs)
-      .where(and(eq(reelJobs.fanpageId, input.fanpageId), eq(reelJobs.idempotencyKey, input.idempotencyKey)))
-      .get();
-
-    if (existing) {
-      return { job: existing, deduplicated: true };
-    }
-
-    const fanpage = this.db
-      .select()
-      .from(fanpageConfigs)
-      .where(eq(fanpageConfigs.id, input.fanpageId))
-      .get();
-
-    if (!fanpage) {
-      throw new Error(`FanpageConfig not found: ${input.fanpageId}`);
-    }
-
-    const snapshot = {
-      slug: fanpage.slug,
-      brandName: fanpage.brandName,
-      slogan: fanpage.slogan,
-      characterReferencePath: fanpage.characterReferencePath,
-      styleProfile: JSON.parse(fanpage.styleProfileJson),
-      voiceProvider: fanpage.voiceProvider,
-      voiceId: fanpage.voiceId,
-      voiceRate: fanpage.voiceRate,
-      layoutConfig: JSON.parse(fanpage.layoutConfigJson),
-      musicPolicy: JSON.parse(fanpage.musicPolicyJson)
-    };
-
     const now = new Date().toISOString();
     const id = randomUUID();
 
-    this.db
-      .insert(reelJobs)
-      .values({
-        id,
-        fanpageId: input.fanpageId,
-        idempotencyKey: input.idempotencyKey,
-        topic: input.topic,
-        referenceMaterial: input.referenceMaterial ?? null,
-        configSnapshotJson: JSON.stringify(snapshot),
-        status: 'PENDING',
-        currentStage: 'TOPIC_INPUT',
-        createdAt: now,
-        updatedAt: now
-      })
-      .run();
+    try {
+      this.sqlite.exec('BEGIN IMMEDIATE');
+      const existing = this.db
+        .select()
+        .from(reelJobs)
+        .where(and(eq(reelJobs.fanpageId, input.fanpageId), eq(reelJobs.idempotencyKey, input.idempotencyKey)))
+        .get();
 
-    this.logJobEvent(id, null, 'TOPIC_INPUT', 'INFO', 'Job created with immutable config snapshot');
-    const created = this.db.select().from(reelJobs).where(eq(reelJobs.id, id)).get()!;
-    return { job: created, deduplicated: false };
+      if (existing) {
+        this.sqlite.exec('COMMIT');
+        return { job: existing, deduplicated: true };
+      }
+
+      const fanpage = this.db
+        .select()
+        .from(fanpageConfigs)
+        .where(eq(fanpageConfigs.id, input.fanpageId))
+        .get();
+
+      if (!fanpage) {
+        throw new Error(`FanpageConfig not found: ${input.fanpageId}`);
+      }
+
+      const snapshot = {
+        slug: fanpage.slug,
+        brandName: fanpage.brandName,
+        slogan: fanpage.slogan,
+        characterReferencePath: fanpage.characterReferencePath,
+        styleProfile: JSON.parse(fanpage.styleProfileJson),
+        voiceProvider: fanpage.voiceProvider,
+        voiceId: fanpage.voiceId,
+        voiceRate: fanpage.voiceRate,
+        layoutConfig: JSON.parse(fanpage.layoutConfigJson),
+        musicPolicy: JSON.parse(fanpage.musicPolicyJson)
+      };
+
+      this.db
+        .insert(reelJobs)
+        .values({
+          id,
+          fanpageId: input.fanpageId,
+          idempotencyKey: input.idempotencyKey,
+          topic: input.topic,
+          referenceMaterial: input.referenceMaterial ?? null,
+          configSnapshotJson: JSON.stringify(snapshot),
+          status: 'PENDING',
+          currentStage: 'TOPIC_INPUT',
+          leaseGeneration: 0,
+          createdAt: now,
+          updatedAt: now
+        })
+        .run();
+
+      this.logJobEvent(id, null, 'TOPIC_INPUT', 'INFO', 'Job created with immutable config snapshot');
+      const created = this.db.select().from(reelJobs).where(eq(reelJobs.id, id)).get()!;
+      this.sqlite.exec('COMMIT');
+      return { job: created, deduplicated: false };
+    } catch (err: unknown) {
+      try {
+        this.sqlite.exec('ROLLBACK');
+      } catch {
+        // ignore if already rolled back
+      }
+      if (isSqliteUniqueConstraintError(err)) {
+        const winner = this.db
+          .select()
+          .from(reelJobs)
+          .where(and(eq(reelJobs.fanpageId, input.fanpageId), eq(reelJobs.idempotencyKey, input.idempotencyKey)))
+          .get();
+        if (winner) {
+          return { job: winner, deduplicated: true };
+        }
+      }
+      throw err;
+    }
   }
 
   claimNextJob(workerId: string, nowIso = new Date().toISOString()) {
@@ -126,15 +163,24 @@ export class JobService {
         return null;
       }
 
+      const nextGen = candidate.leaseGeneration + 1;
       const updated = this.db
         .update(reelJobs)
         .set({
           status: 'RUNNING',
           lockedBy: workerId,
+          leaseGeneration: nextGen,
           heartbeatAt: nowIso,
           updatedAt: nowIso
         })
-        .where(and(eq(reelJobs.id, candidate.id), eq(reelJobs.status, 'PENDING'), isNull(reelJobs.lockedBy)))
+        .where(
+          and(
+            eq(reelJobs.id, candidate.id),
+            eq(reelJobs.status, 'PENDING'),
+            isNull(reelJobs.lockedBy),
+            eq(reelJobs.leaseGeneration, candidate.leaseGeneration)
+          )
+        )
         .run();
 
       if (updated.changes !== 1) {
@@ -142,21 +188,65 @@ export class JobService {
         return null;
       }
 
-      this.logJobEvent(candidate.id, null, candidate.currentStage, 'INFO', `Claimed by worker ${workerId}`);
+      this.logJobEvent(
+        candidate.id,
+        null,
+        candidate.currentStage,
+        'INFO',
+        `Claimed by worker ${workerId} (lease_generation=${nextGen})`
+      );
       const claimed = this.db.select().from(reelJobs).where(eq(reelJobs.id, candidate.id)).get()!;
       this.sqlite.exec('COMMIT');
       return claimed;
     } catch (err) {
-      this.sqlite.exec('ROLLBACK');
+      try {
+        this.sqlite.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
       throw err;
     }
   }
 
-  heartbeatJob(jobId: string, workerId: string, nowIso = new Date().toISOString()): boolean {
+  heartbeatJob(
+    jobId: string,
+    workerId: string,
+    leaseGeneration: number,
+    nowIso = new Date().toISOString()
+  ): boolean {
     const res = this.db
       .update(reelJobs)
       .set({ heartbeatAt: nowIso, updatedAt: nowIso })
-      .where(and(eq(reelJobs.id, jobId), eq(reelJobs.status, 'RUNNING'), eq(reelJobs.lockedBy, workerId)))
+      .where(
+        and(
+          eq(reelJobs.id, jobId),
+          eq(reelJobs.status, 'RUNNING'),
+          eq(reelJobs.lockedBy, workerId),
+          eq(reelJobs.leaseGeneration, leaseGeneration)
+        )
+      )
+      .run();
+    return res.changes === 1;
+  }
+
+  updateJobStageWithLease(
+    jobId: string,
+    workerId: string,
+    leaseGeneration: number,
+    nextStage: string,
+    nowIso = new Date().toISOString()
+  ): boolean {
+    const res = this.db
+      .update(reelJobs)
+      .set({ currentStage: nextStage, updatedAt: nowIso })
+      .where(
+        and(
+          eq(reelJobs.id, jobId),
+          eq(reelJobs.status, 'RUNNING'),
+          eq(reelJobs.lockedBy, workerId),
+          eq(reelJobs.leaseGeneration, leaseGeneration)
+        )
+      )
       .run();
     return res.changes === 1;
   }
@@ -175,18 +265,35 @@ export class JobService {
     return res.changes;
   }
 
-  cancelJob(jobId: string, nowIso = new Date().toISOString()): void {
-    const job = this.db.select().from(reelJobs).where(eq(reelJobs.id, jobId)).get();
-    if (!job) throw new Error(`Job not found: ${jobId}`);
-    assertJobTransition(job.status as JobStatus, 'CANCELLED');
+  cancelJob(jobId: string, nowIso = new Date().toISOString()): boolean {
+    this.sqlite.exec('BEGIN IMMEDIATE');
+    try {
+      const job = this.db.select().from(reelJobs).where(eq(reelJobs.id, jobId)).get();
+      if (!job) throw new Error(`Job not found: ${jobId}`);
+      assertJobTransition(job.status as JobStatus, 'CANCELLED');
 
-    this.db
-      .update(reelJobs)
-      .set({ status: 'CANCELLED', lockedBy: null, heartbeatAt: null, updatedAt: nowIso })
-      .where(eq(reelJobs.id, jobId))
-      .run();
+      const res = this.db
+        .update(reelJobs)
+        .set({ status: 'CANCELLED', lockedBy: null, heartbeatAt: null, updatedAt: nowIso })
+        .where(and(eq(reelJobs.id, jobId), eq(reelJobs.status, job.status)))
+        .run();
 
-    this.logJobEvent(jobId, null, job.currentStage, 'WARN', 'Job cancelled by user');
+      if (res.changes !== 1) {
+        this.sqlite.exec('ROLLBACK');
+        return false;
+      }
+
+      this.logJobEvent(jobId, null, job.currentStage, 'WARN', 'Job cancelled by user');
+      this.sqlite.exec('COMMIT');
+      return true;
+    } catch (err) {
+      try {
+        this.sqlite.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
   }
 
   retryScene(
@@ -195,51 +302,62 @@ export class JobService {
     inputSnapshot: Record<string, unknown>,
     nowIso = new Date().toISOString()
   ): { attemptId: string; attemptNumber: number; invalidation: InvalidationPlan } {
-    const scene = this.db.select().from(sceneRecords).where(eq(sceneRecords.id, sceneId)).get();
-    if (!scene) throw new Error(`Scene not found: ${sceneId}`);
+    this.sqlite.exec('BEGIN IMMEDIATE');
+    try {
+      const scene = this.db.select().from(sceneRecords).where(eq(sceneRecords.id, sceneId)).get();
+      if (!scene) throw new Error(`Scene not found: ${sceneId}`);
 
-    const maxRow = this.db
-      .select({ maxNum: sql<number>`COALESCE(MAX(${sceneAttempts.attemptNumber}), 0)` })
-      .from(sceneAttempts)
-      .where(eq(sceneAttempts.sceneId, sceneId))
-      .get();
+      const maxRow = this.db
+        .select({ maxNum: sql<number>`COALESCE(MAX(${sceneAttempts.attemptNumber}), 0)` })
+        .from(sceneAttempts)
+        .where(eq(sceneAttempts.sceneId, sceneId))
+        .get();
 
-    const attemptNumber = (maxRow?.maxNum ?? 0) + 1;
-    const attemptId = randomUUID();
+      const attemptNumber = (maxRow?.maxNum ?? 0) + 1;
+      const attemptId = randomUUID();
 
-    this.db
-      .insert(sceneAttempts)
-      .values({
-        id: attemptId,
-        sceneId,
+      this.db
+        .insert(sceneAttempts)
+        .values({
+          id: attemptId,
+          sceneId,
+          attemptNumber,
+          status: 'PENDING',
+          providerUsed,
+          inputSnapshotJson: JSON.stringify(inputSnapshot),
+          startedAt: nowIso,
+          createdAt: nowIso
+        })
+        .run();
+
+      this.db
+        .update(sceneRecords)
+        .set({ status: 'PENDING', updatedAt: nowIso })
+        .where(eq(sceneRecords.id, sceneId))
+        .run();
+
+      this.logJobEvent(
+        scene.jobId,
+        scene.sceneIndex,
+        'SCENE_RETRY',
+        'INFO',
+        `Created scene_attempt #${attemptNumber} for scene ${scene.sceneIndex}`
+      );
+
+      this.sqlite.exec('COMMIT');
+      return {
+        attemptId,
         attemptNumber,
-        status: 'PENDING',
-        providerUsed,
-        inputSnapshotJson: JSON.stringify(inputSnapshot),
-        startedAt: nowIso,
-        createdAt: nowIso
-      })
-      .run();
-
-    this.db
-      .update(sceneRecords)
-      .set({ status: 'PENDING', updatedAt: nowIso })
-      .where(eq(sceneRecords.id, sceneId))
-      .run();
-
-    this.logJobEvent(
-      scene.jobId,
-      scene.sceneIndex,
-      'SCENE_RETRY',
-      'INFO',
-      `Created scene_attempt #${attemptNumber} for scene ${scene.sceneIndex}`
-    );
-
-    return {
-      attemptId,
-      attemptNumber,
-      invalidation: computeInvalidationOnSceneRetry()
-    };
+        invalidation: computeInvalidationOnSceneRetry()
+      };
+    } catch (err) {
+      try {
+        this.sqlite.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
   }
 
   logJobEvent(

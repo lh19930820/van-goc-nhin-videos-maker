@@ -44,6 +44,7 @@ function wrapForDrizzle(sqlite: DatabaseSync) {
 export function createDatabase(dbPath: string) {
   const sqlite = new NodeDatabaseSync(dbPath);
   sqlite.exec('PRAGMA foreign_keys = ON;');
+  sqlite.exec('PRAGMA busy_timeout = 5000;');
   if (dbPath !== ':memory:') {
     sqlite.exec('PRAGMA journal_mode = WAL;');
   }
