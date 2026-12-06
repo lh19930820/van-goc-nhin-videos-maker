@@ -1,0 +1,94 @@
+{
+  "withMusic": {
+    "path": "E:\\make videos\\van-goc-nhin-antigravity-customizations\\assets\\experiments\\phase7e-poc\\job-7e-final-v2.mp4",
+    "qc": {
+      "status": "QUALITY_PASS",
+      "outputPath": "E:\\make videos\\van-goc-nhin-antigravity-customizations\\assets\\experiments\\phase7e-poc\\job-7e-final-v2.mp4",
+      "fileSizeBytes": 667479,
+      "checksumSha256": "e8fd0c86b6bbc043b7e9909c43b64d622ffc8b21d5cbad20e70dba621d662488",
+      "video": {
+        "codec": "h264",
+        "width": 1080,
+        "height": 1920,
+        "fps": 30,
+        "pixelFormat": "yuv420p",
+        "durationS": 17.2
+      },
+      "audio": {
+        "codec": "aac",
+        "sampleRate": 44100,
+        "channels": 2,
+        "durationS": 17.208005
+      },
+      "loudness": {
+        "meanVolumeDb": -22.1,
+        "maxVolumeDb": -5.4,
+        "integratedLufs": -18.7,
+        "truePeakDbTp": -5.4
+      },
+      "issues": []
+    },
+    "decision": {
+      "mode": "NARRATION_WITH_MUSIC",
+      "selectedTrack": {
+        "assetId": "mus-synth-reflective-01",
+        "filename": "test-ambient-reflective.wav",
+        "filePath": "C:\\Users\\lehie\\AppData\\Local\\Temp\\vgn-final-7e-eAPOyQ\\test-ambient-reflective.wav",
+        "durationS": 20,
+        "format": "pcm_s16le",
+        "mood": "REFLECTIVE",
+        "genre": "ambient-sine",
+        "source": "ffmpeg-lavfi-internal-test",
+        "licenseInfo": "Synthesized locally for internal Phase 7E test only",
+        "licenseStatus": "INTERNAL_TEST",
+        "sha256": "7b04db6ac253153ddf3a2384375e7933b427f9d33380cc021206ceec0c37e7a5"
+      },
+      "reason": "Exact mood match (REFLECTIVE) with verified license (INTERNAL_TEST).",
+      "startTimeS": 0,
+      "endTimeS": 17.208,
+      "fadeInS": 1,
+      "fadeOutS": 1.5,
+      "targetVolumeDb": -24
+    }
+  },
+  "narrationOnly": {
+    "path": "E:\\make videos\\van-goc-nhin-antigravity-customizations\\assets\\experiments\\phase7e-poc\\job-7e-final-v3.mp4",
+    "qc": {
+      "status": "QUALITY_PASS",
+      "outputPath": "E:\\make videos\\van-goc-nhin-antigravity-customizations\\assets\\experiments\\phase7e-poc\\job-7e-final-v3.mp4",
+      "fileSizeBytes": 647109,
+      "checksumSha256": "75cf9c4e14c31e861abc1065e1e434f11b474dcf977ed7bdc9f80b9f34ebb8f6",
+      "video": {
+        "codec": "h264",
+        "width": 1080,
+        "height": 1920,
+        "fps": 30,
+        "pixelFormat": "yuv420p",
+        "durationS": 17.2
+      },
+      "audio": {
+        "codec": "aac",
+        "sampleRate": 44100,
+        "channels": 2,
+        "durationS": 17.208005
+      },
+      "loudness": {
+        "meanVolumeDb": -22.1,
+        "maxVolumeDb": -5.4,
+        "integratedLufs": -18.7,
+        "truePeakDbTp": -5.4
+      },
+      "issues": []
+    },
+    "decision": {
+      "mode": "NARRATION_ONLY",
+      "selectedTrack": null,
+      "reason": "No licensed music asset available; using narration-only mode.",
+      "startTimeS": 0,
+      "endTimeS": 17.208,
+      "fadeInS": 0,
+      "fadeOutS": 0,
+      "targetVolumeDb": 0
+    }
+  }
+}
