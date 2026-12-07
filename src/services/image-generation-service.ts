@@ -11,8 +11,8 @@ import {
   Storyboard
 } from '../domain/storyboard-schemas.js';
 import { ImageGenerationProvider, ProviderError, RetryPolicy } from '../ports/providers.js';
-import { compositeOfficialCharacterOnScene } from '../engine/character-compositor.js';
 import { ImagePromptBuilder } from '../prompts/vgn-image-prompt.js';
+import { BatchImageValidationReport, ImageRelevanceValidator } from './image-relevance-validator.js';
 
 export function computeFileSha256(filePath: string): string {
   if (!existsSync(filePath)) {
@@ -37,6 +37,9 @@ export interface GeneratedSceneImageResult {
 export class ImageGenerationService {
   private readonly promptBuilder = new ImagePromptBuilder();
   private readonly validator = new ImageQualityValidator();
+  private readonly relevanceValidator = new ImageRelevanceValidator();
+  public lastValidationReport: BatchImageValidationReport | null = null;
+  public lastRegenerations: Array<{ sceneIndex: number; reason: string; regenerated: boolean }> = [];
 
   constructor(
     private readonly db: AppDatabase,
@@ -77,14 +80,14 @@ export class ImageGenerationService {
 
     const policy: RetryPolicy = options.retryPolicy ?? { maxRetries: 2, timeoutMs: 30000, backoffMs: 100 };
     const results: GeneratedSceneImageResult[] = [];
+    this.lastRegenerations = [];
+    let primaryCharacterRefPath = character.referenceImagePath;
+    const isDynamicStory = Boolean(storyboard.characterProfiles?.length || storyboard.visualStyle);
 
     for (let i = 0; i < storyboard.scenes.length; i++) {
       const scene = storyboard.scenes[i]!;
       const dbScene = dbScenes[i]!;
-      const useBackgroundComposite = !this.imageProvider.capabilities.supportsReferenceImage;
-      const { prompt, promptVersion } = this.promptBuilder.build(scene, character, {
-        backgroundOnly: useBackgroundComposite,
-      });
+      const { prompt, promptVersion } = this.promptBuilder.build(scene, character, { storyboard });
 
       const inputHash = createHash('sha256')
         .update(
@@ -93,8 +96,8 @@ export class ImageGenerationService {
             prompt,
             promptVersion,
             storyboardVersion: storyboard.storyboardVersion,
-            characterId: character.id,
-            referenceChecksum,
+            characterId: storyboard.characterProfileId ?? character.id,
+            referenceChecksum: isDynamicStory ? 'dynamic-story' : referenceChecksum,
             provider: this.imageProvider.name,
             aspectRatio: '16:9'
           }),
@@ -139,7 +142,7 @@ export class ImageGenerationService {
         try {
           genRes = await this.imageProvider.generateSceneImage({
             prompt,
-            referenceImagePath: character.referenceImagePath,
+            referenceImagePath: primaryCharacterRefPath,
             aspectRatio: '16:9',
             idempotencyKey: inputHash,
             policy
@@ -157,11 +160,8 @@ export class ImageGenerationService {
       }
       if (lastErr || !genRes) throw lastErr;
 
-      if (useBackgroundComposite) {
-        await compositeOfficialCharacterOnScene({
-          backgroundPath: genRes.assetPath,
-          scene,
-        });
+      if (isDynamicStory && i === 0 && genRes.assetPath && existsSync(genRes.assetPath)) {
+        primaryCharacterRefPath = genRes.assetPath;
       }
 
       const tech = await this.validator.validateTechnical(genRes.assetPath, {
@@ -242,6 +242,65 @@ export class ImageGenerationService {
           // ignore
         }
         throw err;
+      }
+    }
+
+    // Review all scene images together for narration relevance & character consistency
+    if (isDynamicStory && results.length > 0) {
+      const report = await this.relevanceValidator.validateBatch({
+        storyboard,
+        sceneImages: results.map((r) => ({ sceneIndex: r.sceneIndex, filePath: r.filePath })),
+      });
+      this.lastValidationReport = report;
+
+      if (report.visualValidationVerified && !report.passed) {
+        const failed = report.sceneEvaluations.filter((e) => !e.passed);
+        for (const f of failed) {
+          const idx = results.findIndex((r) => r.sceneIndex === f.sceneIndex);
+          const scene = storyboard.scenes.find((s) => s.sceneIndex === f.sceneIndex);
+          if (idx < 0 || !scene) continue;
+          const regenPrompt = this.promptBuilder.build(scene, character, {
+            storyboard,
+            promptFix: f.suggestedPromptFix ?? f.reason,
+          });
+          const regenHash = createHash('sha256')
+            .update(`${results[idx]!.inputHash}-regen-${Date.now()}`, 'utf8')
+            .digest('hex');
+          try {
+            const regenRes = await this.imageProvider.generateSceneImage({
+              prompt: regenPrompt.prompt,
+              referenceImagePath: primaryCharacterRefPath,
+              aspectRatio: '16:9',
+              idempotencyKey: regenHash,
+              policy,
+            });
+            const regenTech = await this.validator.validateTechnical(regenRes.assetPath, {
+              expectedAspectRatio: options.expectedAspectRatio,
+            });
+            results[idx] = {
+              ...results[idx]!,
+              filePath: regenTech.filePath,
+              technicalValidation: regenTech,
+              deduplicated: false,
+            };
+            this.lastRegenerations.push({
+              sceneIndex: f.sceneIndex,
+              reason: f.reason,
+              regenerated: true,
+            });
+          } catch {
+            this.lastRegenerations.push({
+              sceneIndex: f.sceneIndex,
+              reason: f.reason,
+              regenerated: false,
+            });
+          }
+        }
+        // Re-evaluate batch after regeneration
+        this.lastValidationReport = await this.relevanceValidator.validateBatch({
+          storyboard,
+          sceneImages: results.map((r) => ({ sceneIndex: r.sceneIndex, filePath: r.filePath })),
+        });
       }
     }
 

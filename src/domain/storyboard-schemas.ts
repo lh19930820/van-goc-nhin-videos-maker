@@ -15,6 +15,20 @@ export const AnimationActionIdSchema = z.enum([
 ]);
 export type AnimationActionId = z.infer<typeof AnimationActionIdSchema>;
 
+export const StoryCharacterProfileSchema = z.object({
+  characterId: z.string().min(1),
+  name: z.string().min(1),
+  role: z.enum(['main', 'supporting']).default('main'),
+  ageGender: z.string().min(1),
+  facialFeatures: z.string().min(1),
+  hairstyle: z.string().min(1),
+  clothing: z.string().min(1),
+  bodyProportions: z.string().min(1),
+  distinctiveFeatures: z.string().optional(),
+  renderingStyle: z.string().min(1),
+});
+export type StoryCharacterProfile = z.infer<typeof StoryCharacterProfileSchema>;
+
 export const CharacterProfileSchema = z.object({
   id: z.string().min(1),
   name: z.string().min(1),
@@ -44,6 +58,9 @@ export const StoryboardSceneSchema = z.object({
   cameraDirection: z.string().trim().min(1),
   backgroundDescription: z.string().trim().min(3),
   lightingDescription: z.string().trim().min(3),
+  characterIds: z.array(z.string()).optional(),
+  requiresCharacter: z.boolean().optional(),
+  visualStyle: z.string().trim().optional(),
   animationMode: AnimationModeSchema.default('2D_RIG'),
   animationPrompt: z.string().trim().min(3),
   transitionToNext: z.string().trim().min(1),
@@ -56,6 +73,8 @@ export const StoryboardSchema = z.object({
   jobId: z.string().min(1),
   scriptVersionId: z.string().min(1),
   characterProfileId: z.string().min(1),
+  visualStyle: z.string().trim().optional(),
+  characterProfiles: z.array(StoryCharacterProfileSchema).optional(),
   totalScenes: z.number().int().min(2).max(20),
   estimatedDurationSeconds: z.number().finite().positive(),
   scenes: z.array(StoryboardSceneSchema).min(2).max(20)

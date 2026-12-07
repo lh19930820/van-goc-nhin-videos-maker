@@ -1,13 +1,37 @@
 import { VGN_IMAGE_PROMPT_VERSION } from '../domain/image-schemas.js';
-import { CharacterProfile, StoryboardScene } from '../domain/storyboard-schemas.js';
+import {
+  CharacterProfile,
+  Storyboard,
+  StoryboardScene,
+  StoryCharacterProfile,
+} from '../domain/storyboard-schemas.js';
+
+export interface BuildSceneImagePromptOptions {
+  storyboard?: Storyboard;
+  promptFix?: string;
+}
+
+function formatCharacterLock(c: StoryCharacterProfile): string {
+  const parts = [
+    `${c.name} (${c.ageGender})`,
+    `face: ${c.facialFeatures}`,
+    `hair: ${c.hairstyle}`,
+    `clothing: ${c.clothing}`,
+    `proportions: ${c.bodyProportions}`,
+  ];
+  if (c.distinctiveFeatures) {
+    parts.push(`distinctive: ${c.distinctiveFeatures}`);
+  }
+  return `[CHARACTER LOCK - ${c.characterId}: ${parts.join('; ')}]`;
+}
 
 export class ImagePromptBuilder {
-  readonly promptVersion = VGN_IMAGE_PROMPT_VERSION;
+  readonly promptVersion = `${VGN_IMAGE_PROMPT_VERSION}-dynamic`;
 
   build(
     scene: StoryboardScene,
     character: CharacterProfile,
-    options: { backgroundOnly?: boolean } = {},
+    options: BuildSceneImagePromptOptions = {},
   ): {
     prompt: string;
     negativePrompt: string;
@@ -17,29 +41,61 @@ export class ImagePromptBuilder {
       throw new Error(`Scene ${scene.sceneIndex} is missing required visual or background description`);
     }
 
-    if (options.backgroundOnly) {
-      const cleanBg = scene.backgroundDescription
-        .replace(/\b(stickman|character|person|people|human|boy|girl|man|woman|figure|sitting|standing)\b/gi, '')
-        .replace(/\s+/g, ' ')
-        .trim();
+    const sb = options.storyboard;
+    const isDynamicStory = Boolean(sb?.characterProfiles?.length || sb?.visualStyle);
 
-      const prompt = [
-        `[${this.promptVersion}-bg2]`,
-        `Empty interior scenery, unoccupied furniture, NO people, NO characters, NO stickman, NO figures, NO text, NO watermark.`,
-        `Environment & Props: ${cleanBg}.`,
-        `Camera: ${scene.cameraDirection}.`,
-        `Lighting: ${scene.lightingDescription}.`,
-        `Style: warm muted 2D hand-drawn editorial storybook background, clean composition, empty foreground floor space, family friendly.`
-      ].join(' ');
+    if (isDynamicStory && sb) {
+      const style =
+        scene.visualStyle?.trim() ||
+        sb.visualStyle?.trim() ||
+        'warm 2D editorial storybook illustration, expressive clean line art, cohesive palette';
 
-      const negativePrompt =
-        'person, people, human, boy, girl, man, woman, stickman, character, figure, silhouette, crowd, text, subtitles, watermark, logo, 3d, photorealistic, collage, split screen';
+      const profiles = sb.characterProfiles ?? [];
+      const noCharNeeded =
+        scene.requiresCharacter === false ||
+        (Array.isArray(scene.characterIds) && scene.characterIds.length === 0);
 
-      return { prompt, negativePrompt, promptVersion: `${this.promptVersion}-bg2` };
+      let characterBlock = '';
+      if (noCharNeeded) {
+        characterBlock =
+          'Subject focus: environmental, object, or symbolic storytelling composition without forcing a main character into frame.';
+      } else {
+        const requestedIds = scene.characterIds ?? [];
+        const matched =
+          requestedIds.length > 0
+            ? profiles.filter((p) => requestedIds.includes(p.characterId))
+            : profiles.slice(0, 1);
+        characterBlock =
+          matched.length > 0
+            ? matched.map(formatCharacterLock).join(' ')
+            : `Main subject: ${character.name} (${character.styleSummary}).`;
+      }
+
+      const parts = [
+        `[${this.promptVersion}]`,
+        `Visual Style: ${style}.`,
+        characterBlock,
+        `Action & Narrative Moment: ${scene.visualDescription}.`,
+        noCharNeeded ? '' : `Expression & Body Language: ${scene.characterExpression}.`,
+        `Environment & Objects: ${scene.backgroundDescription}.`,
+        `Camera & Framing: ${scene.cameraDirection}.`,
+        `Lighting & Atmosphere: ${scene.lightingDescription}.`,
+        `Continuity: ${scene.continuityNotes}.`,
+        options.promptFix ? `Correction Focus: ${options.promptFix}.` : '',
+        `Strict rules: 16:9 widescreen composition, consistent character identity and style, no text, no subtitles, no speech bubbles, no watermark, family friendly.`,
+      ].filter(Boolean);
+
+      return {
+        prompt: parts.join(' '),
+        negativePrompt:
+          'text, subtitles, captions, speech bubbles, watermark, logo, collage, split screen, deformed hands, extra limbs, inconsistent face, inconsistent outfit',
+        promptVersion: this.promptVersion,
+      };
     }
 
+    // Legacy fallback path when no dynamic storyboard cast/style is supplied
     const prompt = [
-      `[${this.promptVersion}]`,
+      `[${VGN_IMAGE_PROMPT_VERSION}]`,
       `Character: ${character.name} (${character.styleSummary}).`,
       `Action: ${scene.characterAction}. Expression: ${scene.characterExpression}.`,
       `Scene: ${scene.visualDescription}.`,
@@ -47,12 +103,16 @@ export class ImagePromptBuilder {
       `Background: ${scene.backgroundDescription}.`,
       `Lighting: ${scene.lightingDescription}.`,
       `Continuity: ${scene.continuityNotes}.`,
-      `Strict rules: pure black-and-white stickman, round head, single black ink line, mitten hands, semi-circle feet, no text, no subtitles, no watermark.`
-    ].join(' ');
+      options.promptFix ? `Correction Focus: ${options.promptFix}.` : '',
+      `Strict rules: no text, no subtitles, no watermark.`,
+    ]
+      .filter(Boolean)
+      .join(' ');
 
-    const negativePrompt =
-      'text, subtitles, watermark, logo, 3d, anime, realistic human, extra characters, bright neon colors, collage, split screen';
-
-    return { prompt, negativePrompt, promptVersion: this.promptVersion };
+    return {
+      prompt,
+      negativePrompt: 'text, subtitles, watermark, logo, collage, split screen',
+      promptVersion: VGN_IMAGE_PROMPT_VERSION,
+    };
   }
 }

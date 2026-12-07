@@ -121,9 +121,7 @@ export class CloudflareWorkersAiImageAdapter implements ImageGenerationProvider 
       if (res.status === 400) {
         const errBody = await res.text().catch(() => '');
         if (errBody.includes('8007') || /nsfw/i.test(errBody)) {
-          const actionMatch = /Action:\s*([a-z_]+)/i.exec(input.prompt);
-          const safeAction = actionMatch?.[1] ?? 'thinking';
-          const safePrompt = `Minimalist white round-headed stickman cartoon character with single black ink line, mitten hands, ${safeAction}, warm amber desk lamp, dark charcoal background, clean 2D editorial illustration, family friendly, no text`;
+          const safePrompt = `Warm 2D editorial storybook illustration, calm everyday life scene, soft lighting, clean composition, family friendly, no text, no watermark`;
           res = await callCloudflare(safePrompt);
         } else {
           throw new ProviderError(
