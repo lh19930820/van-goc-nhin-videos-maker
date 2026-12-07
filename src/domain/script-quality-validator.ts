@@ -16,7 +16,7 @@ export interface ScriptQualityReport {
 }
 
 export class ScriptQualityValidator {
-  validate(content: ScriptContent, targetDurationSeconds = 24): ScriptQualityReport {
+  validate(content: ScriptContent, targetDurationSeconds?: number): ScriptQualityReport {
     const parsed = ScriptContentSchema.safeParse(content);
     if (!parsed.success) {
       return {
@@ -49,7 +49,7 @@ export class ScriptQualityValidator {
       });
     }
 
-    if (Math.abs(data.estimatedDurationSeconds - targetDurationSeconds) > 10) {
+    if (targetDurationSeconds !== undefined && Math.abs(data.estimatedDurationSeconds - targetDurationSeconds) > 10) {
       issues.push({
         code: 'DURATION_TARGET_DEVIATION',
         severity: 'QUALITY_WARNING',
@@ -57,11 +57,11 @@ export class ScriptQualityValidator {
       });
     }
 
-    if (data.estimatedDurationSeconds < 16 || data.estimatedDurationSeconds > Math.max(36, targetDurationSeconds + 12)) {
+    if (data.estimatedDurationSeconds < 5 || data.estimatedDurationSeconds > 180) {
       issues.push({
         code: 'DURATION_OUT_OF_RANGE',
         severity: 'QUALITY_WARNING',
-        message: `Estimated duration ${data.estimatedDurationSeconds}s is outside recommended 20-34s Reels range.`
+        message: `Estimated duration ${data.estimatedDurationSeconds}s is outside practical 5-180s short-video range.`
       });
     }
 

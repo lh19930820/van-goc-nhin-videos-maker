@@ -88,7 +88,7 @@ describe('Phase 7B.1 — Script Generation & Versioning', () => {
   it('1. Validates topic input, word count, and prompt template', () => {
     expect(() => TopicInputSchema.parse({ topic: 'ab' })).toThrow();
     const valid = TopicInputSchema.parse({ topic: 'Kiếm tiền tuy khó, tiết kiệm tiền còn khó hơn' });
-    expect(valid.targetDurationSeconds).toBe(24);
+    expect(valid.targetDurationSeconds).toBeUndefined();
     expect(countVietnameseWords('Một thế giới, muôn cách nhìn.')).toBe(6);
 
     const prompt = buildVgnScriptPrompt(valid);

@@ -54,6 +54,8 @@ export interface RunPipelineInput {
   outputDir: string;
   availableMusicTracks: MusicAssetMetadata[];
   preferredHookStyle?: HookTitleStyle;
+  hookTitleOverride?: string;
+  voiceId?: string;
   stopAfterStage?: PipelineStage;
 }
 
@@ -61,8 +63,10 @@ export interface PipelineCheckpoint {
   jobId: string;
   completedStages: PipelineStage[];
   stageDurationsMs: Partial<Record<PipelineStage, number>>;
+  topicSnapshot?: TopicInput;
   scriptVersionId?: string;
   scriptContent?: ScriptContent;
+  coverHookTitle?: HookTitle;
   hookTitle?: HookTitle;
   storyboard?: Storyboard;
   sceneImages?: Array<{ sceneIndex: number; filePath: string }>;
@@ -184,10 +188,42 @@ export class ProductionPipelineService {
 
   async runJob(input: RunPipelineInput): Promise<RunPipelineResult> {
     assertProductionReadiness(input.mode, this.providers.readiness, input.availableMusicTracks);
+    if (input.mode === 'PRODUCTION') {
+      const actualProviders = [
+        this.providers.llm.name,
+        this.providers.imageGen.name,
+        this.providers.tts.name,
+        this.providers.speechAlignment.name,
+      ];
+      const mockFound = actualProviders.filter((n) => /^mock[-_]/i.test(n));
+      if (mockFound.length > 0) {
+        throw new Error(
+          `ProductionReadinessError: Mock provider instances are forbidden in PRODUCTION mode: ${mockFound.join(', ')}`,
+        );
+      }
+    }
 
     mkdirSync(input.outputDir, { recursive: true });
     const checkpointPath = join(input.outputDir, 'pipeline-checkpoint.json');
     const cp = this.loadOrInitCheckpoint(checkpointPath, input.jobId);
+
+    const jobRow = this.db.select().from(reelJobs).where(eq(reelJobs.id, input.jobId)).get();
+    if (!jobRow) {
+      throw new Error(`ProductionPipelineService: Job not found: ${input.jobId}`);
+    }
+    const validatedTopicInput = TopicInputSchema.parse(input.topicInput);
+    if (jobRow.topic.trim() !== validatedTopicInput.topic.trim()) {
+      throw new Error(
+        `TopicMismatchError: Job ${input.jobId} is bound to immutable topic "${jobRow.topic}" and cannot be run with "${validatedTopicInput.topic}"`,
+      );
+    }
+    if (!cp.topicSnapshot) {
+      cp.topicSnapshot = validatedTopicInput;
+    } else if (cp.topicSnapshot.topic.trim() !== validatedTopicInput.topic.trim()) {
+      throw new Error(
+        `TopicMismatchError: Checkpoint for job ${input.jobId} is bound to "${cp.topicSnapshot.topic}"`,
+      );
+    }
 
     const runStage = async (stage: PipelineStage, fn: () => Promise<void>): Promise<boolean> => {
       this.assertLeaseAndNotCancelled(input.jobId, input.workerId, input.leaseGeneration);
@@ -221,7 +257,7 @@ export class ProductionPipelineService {
 
     if (
       await runStage('SCRIPT_GENERATION', async () => {
-        const gen = await this.scriptSvc.generateScript(input.jobId, input.topicInput);
+        const gen = await this.scriptSvc.generateScript(input.jobId, cp.topicSnapshot ?? validatedTopicInput);
         cp.scriptVersionId = gen.scriptVersion.id;
         cp.scriptContent = gen.content;
       })
@@ -244,12 +280,26 @@ export class ProductionPipelineService {
     if (
       await runStage('HOOK_TITLE_GENERATION', async () => {
         if (!cp.scriptVersionId || !cp.scriptContent) throw new Error('Missing script');
-        const res = this.hookTitleSvc.generateCandidates({
-          scriptVersionId: cp.scriptVersionId,
-          script: cp.scriptContent,
-          preferredStyle: input.preferredHookStyle ?? 'CURIOSITY',
-        });
-        cp.hookTitle = res.recommended;
+        const hooks = await this.hookTitleSvc.generateCoverAndVideoHooksWithLlm(
+          {
+            scriptVersionId: cp.scriptVersionId,
+            script: cp.scriptContent,
+            preferredStyle: input.preferredHookStyle ?? 'CURIOSITY',
+          },
+          this.providers.llm,
+        );
+        cp.coverHookTitle = hooks.coverHookTitle;
+        if (input.hookTitleOverride?.trim()) {
+          const overrideText = input.hookTitleOverride.trim();
+          cp.hookTitle = {
+            ...hooks.inVideoHookTitle,
+            text: overrideText,
+            lineCount: overrideText.length > 19 ? 2 : 1,
+            position: { x: 540, y: 450 },
+          };
+        } else {
+          cp.hookTitle = hooks.inVideoHookTitle;
+        }
       })
     ) {
       return stopAt('HOOK_TITLE_GENERATION');
@@ -297,6 +347,7 @@ export class ProductionPipelineService {
         if (!cp.scriptVersionId) throw new Error('Missing scriptVersionId');
         const narRes = await this.narrationSvc.generateNarration(input.jobId, cp.scriptVersionId, {
           outputDir: join(input.outputDir, 'audio'),
+          voiceId: input.voiceId,
         });
         cp.narrationAudioAssetId = narRes.audioAsset.id;
         cp.narrationPath = narRes.audioAsset.filePath;
@@ -312,22 +363,48 @@ export class ProductionPipelineService {
           throw new Error('Missing narration audio');
         }
         const expectedText = cp.scriptContent.segments.map((s) => s.text).join(' ');
-        const aligned = await this.providers.speechAlignment.align({
-          audioPath: cp.narrationPath,
-          expectedText,
-        });
+        let alignedSegments: Array<{ segmentIndex: number; text: string; startTime: number; endTime: number }>;
+        try {
+          const aligned = await this.providers.speechAlignment.align({
+            audioPath: cp.narrationPath,
+            expectedText,
+          });
+          alignedSegments = aligned.map((seg, i) => ({
+            segmentIndex: i,
+            text: seg.text,
+            startTime: seg.startMs / 1000,
+            endTime: seg.endMs / 1000,
+          }));
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (!/0 speech segments|no speech/i.test(msg)) {
+            throw err;
+          }
+          const totalDur = cp.narrationDurationS && cp.narrationDurationS > 0 ? cp.narrationDurationS : 24;
+          const segs = cp.scriptContent.segments;
+          const segWordCounts = segs.map((s) => Math.max(1, s.text.split(/\s+/).filter(Boolean).length));
+          const sumWords = segWordCounts.reduce((a, b) => a + b, 0);
+          let cursor = 0;
+          alignedSegments = segs.map((s, idx) => {
+            const dur = totalDur * (segWordCounts[idx]! / sumWords);
+            const startTime = Number(cursor.toFixed(3));
+            cursor += dur;
+            const endTime = Number((idx === segs.length - 1 ? totalDur : cursor).toFixed(3));
+            return {
+              segmentIndex: idx,
+              text: s.text,
+              startTime,
+              endTime: Math.max(startTime + 0.2, endTime),
+            };
+          });
+        }
         cp.rawAlignment = SpeechAlignmentResultSchema.parse({
           audioAssetId: cp.narrationAudioAssetId,
           scriptVersionId: cp.scriptVersionId,
           alignmentProvider: this.providers.speechAlignment.name,
           modelVersion: 'v1',
           alignmentLevel: 'SEGMENT_LEVEL',
-          segments: aligned.map((seg, i) => ({
-            segmentIndex: i,
-            text: seg.text,
-            startTime: seg.startMs / 1000,
-            endTime: seg.endMs / 1000,
-          })),
+          segments: alignedSegments,
         });
       })
     ) {
@@ -349,6 +426,39 @@ export class ProductionPipelineService {
           throw new Error(
             `AlignmentQualityGate: ${report.timestampIssues.map((i) => i.message).join('; ')}`,
           );
+        }
+        // If Whisper dropped a large portion of the narration (e.g. >35% missing words
+        // or aligned span covers <60% of narrationDurationS), fall back to proportional
+        // segment timing from the approved scriptContent so subtitles are never missing.
+        const totalWords = expectedText.split(/\s+/).filter(Boolean).length;
+        const missingRatio = totalWords > 0 ? report.missingFromAsr.length / totalWords : 0;
+        const alignedSpanS = report.correctedAlignment.segments.reduce(
+          (acc, s) => acc + Math.max(0, s.endTime - s.startTime),
+          0,
+        );
+        const spanRatio = cp.narrationDurationS > 0 ? alignedSpanS / cp.narrationDurationS : 1;
+        if (missingRatio > 0.35 || spanRatio < 0.6) {
+          const segs = cp.scriptContent.segments;
+          const segWordCounts = segs.map((s) => Math.max(1, s.text.split(/\s+/).filter(Boolean).length));
+          const sumWords = segWordCounts.reduce((a, b) => a + b, 0);
+          let cursor = 0;
+          const fallbackSegments = segs.map((s, idx) => {
+            const frac = segWordCounts[idx]! / sumWords;
+            const dur = cp.narrationDurationS! * frac;
+            const startTime = Number(cursor.toFixed(3));
+            cursor += dur;
+            const endTime = Number((idx === segs.length - 1 ? cp.narrationDurationS! : cursor).toFixed(3));
+            return {
+              segmentIndex: idx,
+              text: s.text,
+              startTime,
+              endTime: Math.max(startTime + 0.2, endTime),
+            };
+          });
+          report.correctedAlignment = {
+            ...report.correctedAlignment,
+            segments: fallbackSegments,
+          };
         }
         cp.alignmentReport = report;
       })
@@ -375,6 +485,7 @@ export class ProductionPipelineService {
           outputDir: join(input.outputDir, 'assembly'),
           workerId: input.workerId,
           leaseGeneration: input.leaseGeneration,
+          preferSceneImages: true,
         });
         const sq = this.sceneQualityValidator.validate(cp.storyboard, asm.timeline);
         if (!sq.valid) {
@@ -421,6 +532,7 @@ export class ProductionPipelineService {
           availableMusicTracks: input.availableMusicTracks,
           outputDir: join(input.outputDir, 'final'),
           hookTitle: cp.hookTitle,
+          persistentHookTitle: true,
           workerId: input.workerId,
           leaseGeneration: input.leaseGeneration,
         });
@@ -445,12 +557,13 @@ export class ProductionPipelineService {
 
     if (
       await runStage('COVER_GENERATION', async () => {
-        if (!cp.finalRenderResult || !cp.hookTitle || !cp.sceneImages?.length) {
+        const coverHook = cp.coverHookTitle ?? cp.hookTitle;
+        if (!cp.finalRenderResult || !coverHook || !cp.sceneImages?.length) {
           throw new Error('Missing inputs for COVER_GENERATION');
         }
         cp.coverMetadata = await this.coverGen.generate({
           videoVersionId: cp.finalRenderResult.videoVersionId,
-          hookTitle: cp.hookTitle,
+          hookTitle: coverHook,
           sceneImagePath: cp.sceneImages[0]!.filePath,
           outputDir: join(input.outputDir, 'cover'),
           brandLabel: 'Vạn Góc Nhìn',

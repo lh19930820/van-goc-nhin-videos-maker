@@ -8,6 +8,7 @@
     "esbuild": true
   },
   "scripts": {
+    "start": "tsx src/server.ts",
     "build": "tsc --noEmit",
     "test": "vitest run",
     "db:migrate": "tsx src/db/migrate.ts"

@@ -103,7 +103,18 @@ export class JobService {
         voiceId: fanpage.voiceId,
         voiceRate: fanpage.voiceRate,
         layoutConfig: JSON.parse(fanpage.layoutConfigJson),
-        musicPolicy: JSON.parse(fanpage.musicPolicyJson)
+        musicPolicy: JSON.parse(fanpage.musicPolicyJson),
+        topicSnapshot: {
+          topic: input.topic,
+          referenceMaterial: input.referenceMaterial ?? null,
+          targetDurationSeconds: input.targetDurationSeconds,
+          tone: input.tone ?? 'thoughtful-empathetic',
+          targetAudience: input.targetAudience,
+          preferredAngle: input.preferredAngle,
+          coreMessage: input.coreMessage,
+          voiceId: input.voiceId ?? fanpage.voiceId,
+          capturedAt: now,
+        },
       };
 
       this.db
@@ -292,6 +303,88 @@ export class JobService {
       } catch {
         // ignore
       }
+      throw err;
+    }
+  }
+
+  getTopicSnapshot(jobId: string): {
+    topic: string;
+    referenceMaterial: string | null;
+    targetDurationSeconds?: number;
+    tone: string;
+    targetAudience?: string;
+    preferredAngle?: string;
+    coreMessage?: string;
+    voiceId?: string;
+  } {
+    const job = this.db.select().from(reelJobs).where(eq(reelJobs.id, jobId)).get();
+    if (!job) throw new Error(`Job not found: ${jobId}`);
+    try {
+      const parsed = JSON.parse(job.configSnapshotJson) as {
+        topicSnapshot?: {
+          topic?: string;
+          referenceMaterial?: string | null;
+          targetDurationSeconds?: number;
+          tone?: string;
+          targetAudience?: string;
+          preferredAngle?: string;
+          coreMessage?: string;
+          voiceId?: string;
+        };
+      };
+      if (parsed.topicSnapshot?.topic) {
+        return {
+          topic: parsed.topicSnapshot.topic,
+          referenceMaterial: parsed.topicSnapshot.referenceMaterial ?? job.referenceMaterial ?? null,
+          targetDurationSeconds: parsed.topicSnapshot.targetDurationSeconds,
+          tone: parsed.topicSnapshot.tone ?? 'thoughtful-empathetic',
+          targetAudience: parsed.topicSnapshot.targetAudience,
+          preferredAngle: parsed.topicSnapshot.preferredAngle,
+          coreMessage: parsed.topicSnapshot.coreMessage,
+          voiceId: parsed.topicSnapshot.voiceId,
+        };
+      }
+    } catch {
+      // Fallback to top-level job.topic if snapshot JSON has legacy shape
+    }
+    return {
+      topic: job.topic,
+      referenceMaterial: job.referenceMaterial ?? null,
+      tone: 'thoughtful-empathetic',
+    };
+  }
+
+  retryJob(jobId: string, nowIso = new Date().toISOString()) {
+    this.sqlite.exec('BEGIN IMMEDIATE');
+    try {
+      const job = this.db.select().from(reelJobs).where(eq(reelJobs.id, jobId)).get();
+      if (!job) throw new Error(`Job not found: ${jobId}`);
+      assertJobTransition(job.status as JobStatus, 'PENDING');
+
+      this.db
+        .update(reelJobs)
+        .set({
+          status: 'PENDING',
+          lockedBy: null,
+          heartbeatAt: null,
+          errorMessage: null,
+          updatedAt: nowIso,
+        })
+        .where(eq(reelJobs.id, jobId))
+        .run();
+
+      this.logJobEvent(
+        jobId,
+        null,
+        job.currentStage,
+        'INFO',
+        `Job retried retaining original topic: "${job.topic}"`,
+      );
+      const updated = this.db.select().from(reelJobs).where(eq(reelJobs.id, jobId)).get()!;
+      this.sqlite.exec('COMMIT');
+      return updated;
+    } catch (err) {
+      this.sqlite.exec('ROLLBACK');
       throw err;
     }
   }

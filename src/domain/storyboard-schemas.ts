@@ -56,8 +56,8 @@ export const StoryboardSchema = z.object({
   jobId: z.string().min(1),
   scriptVersionId: z.string().min(1),
   characterProfileId: z.string().min(1),
-  totalScenes: z.number().int().min(5).max(6),
+  totalScenes: z.number().int().min(2).max(20),
   estimatedDurationSeconds: z.number().finite().positive(),
-  scenes: z.array(StoryboardSceneSchema).min(5).max(6)
+  scenes: z.array(StoryboardSceneSchema).min(2).max(20)
 });
 export type Storyboard = z.infer<typeof StoryboardSchema>;

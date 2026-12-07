@@ -17,7 +17,9 @@ def main() -> None:
         audio_path,
         language="vi",
         word_timestamps=True,
-        vad_filter=True,
+        vad_filter=False,
+        condition_on_previous_text=False,
+        no_speech_threshold=0.95,
         initial_prompt=initial_prompt,
     )
 

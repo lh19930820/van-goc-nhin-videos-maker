@@ -334,7 +334,7 @@ describe('Phase 7E Critical Fix — Hook Title in Final Render', () => {
           availableMusicTracks: [],
           outputDir: outDir,
           hookTitle: hook,
-          coverMetadata: { ...coverMeta, hookTitleText: 'Tiêu đề khác' },
+          coverMetadata: { ...coverMeta, sourceScriptVersionId: 'sv-other' },
         }),
       ).rejects.toThrow(/CoverHookMismatchError/);
 

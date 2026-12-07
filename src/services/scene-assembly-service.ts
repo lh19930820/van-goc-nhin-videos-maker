@@ -34,6 +34,7 @@ export interface AssembleVideoInput {
   forceRegenerate?: boolean;
   workerId?: string;
   leaseGeneration?: number;
+  preferSceneImages?: boolean;
   sceneOverrides?: SceneOverrideInput[];
 }
 
@@ -158,7 +159,7 @@ export class SceneAssemblyService {
 
       const ov = overrideByIndex.get(sbScene.sceneIndex);
       const imagePath = rec.imageAssetPath ?? undefined;
-      const animPath = rec.clipAssetPath ?? undefined;
+      const animPath = input.preferSceneImages && imagePath ? undefined : (rec.clipAssetPath ?? undefined);
 
       if (!imagePath && !animPath) {
         throw new Error(

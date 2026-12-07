@@ -32,6 +32,8 @@ export interface FinalRenderInput {
   availableMusicTracks: MusicAssetMetadata[];
   outputDir: string;
   hookTitle: HookTitle;
+  coverHookTitle?: HookTitle;
+  persistentHookTitle?: boolean;
   coverMetadata?: CoverMetadata;
   subtitleOptions?: SubtitleOptions;
   musicVolumeDb?: number;
@@ -125,7 +127,8 @@ export class FinalRenderService {
     const timeline = TimelineSchema.parse(input.timeline);
     const rawAlignment = SpeechAlignmentResultSchema.parse(input.alignment);
     const hookTitle = HookTitleSchema.parse(input.hookTitle);
-    const narrationDelayS = hookTitle.displayDuration;
+    const persistentHook = input.persistentHookTitle === true;
+    const narrationDelayS = persistentHook ? 0 : hookTitle.displayDuration;
 
     // Shift alignment timestamps by narrationDelayS so narration & subtitles start cleanly
     // after the opening Hook Title finishes (no overlap, no truncation).
@@ -145,12 +148,13 @@ export class FinalRenderService {
     const shiftedAudioDurationS = Number((input.narrationDurationS + narrationDelayS).toFixed(3));
 
     if (input.coverMetadata) {
+      const expectedCoverText = input.coverHookTitle?.text;
       if (
-        input.coverMetadata.hookTitleText !== hookTitle.text ||
-        input.coverMetadata.sourceScriptVersionId !== input.scriptVersionId
+        input.coverMetadata.sourceScriptVersionId !== input.scriptVersionId ||
+        (expectedCoverText !== undefined && input.coverMetadata.hookTitleText !== expectedCoverText)
       ) {
         throw new Error(
-          `CoverHookMismatchError: Cover metadata ("${input.coverMetadata.hookTitleText}", ${input.coverMetadata.sourceScriptVersionId}) does not match final render HookTitle ("${hookTitle.text}", ${input.scriptVersionId})`,
+          `CoverHookMismatchError: Cover metadata ("${input.coverMetadata.hookTitleText}", ${input.coverMetadata.sourceScriptVersionId}) does not match expected script/cover hook (${input.scriptVersionId})`,
         );
       }
     }
@@ -260,6 +264,8 @@ export class FinalRenderService {
       const mergedSubOpts: SubtitleOptions = {
         ...input.subtitleOptions,
         hookTitle,
+        persistentHookTitle: persistentHook,
+        totalDurationS: syncPlan.targetVideoDurationS,
       };
       await writeFile(assPath, this.subtitleGen.toAss(shiftedAlignment, mergedSubOpts), 'utf-8');
       await writeFile(srtPath, this.subtitleGen.toSrt(shiftedAlignment, mergedSubOpts), 'utf-8');

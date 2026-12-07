@@ -17,7 +17,8 @@ export const TopicInputSchema = z.object({
   coreMessage: z.string().trim().optional(),
   context: z.string().trim().optional(),
   preferredAngle: z.string().trim().optional(),
-  targetDurationSeconds: z.number().finite().min(15).max(45).default(24),
+  targetAudience: z.string().trim().optional(),
+  targetDurationSeconds: z.number().finite().min(5).max(180).optional(),
   tone: z.string().trim().default('thoughtful-empathetic'),
   additionalInstructions: z.string().trim().optional()
 });

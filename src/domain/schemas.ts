@@ -64,8 +64,14 @@ export type FanpageConfigInput = z.infer<typeof FanpageConfigInputSchema>;
 export const CreateReelJobInputSchema = z.object({
   fanpageId: z.string().min(1),
   idempotencyKey: z.string().min(4),
-  topic: z.string().min(3),
-  referenceMaterial: z.string().optional()
+  topic: z.string().trim().min(3, 'Topic must be at least 3 non-whitespace characters'),
+  referenceMaterial: z.string().optional(),
+  targetDurationSeconds: z.number().finite().min(5).max(180).optional(),
+  tone: z.string().trim().optional(),
+  targetAudience: z.string().trim().optional(),
+  preferredAngle: z.string().trim().optional(),
+  coreMessage: z.string().trim().optional(),
+  voiceId: z.enum(['vi-VN-NamMinhNeural', 'vi-VN-HoaiMyNeural']).optional(),
 });
 export type CreateReelJobInput = z.infer<typeof CreateReelJobInputSchema>;
 

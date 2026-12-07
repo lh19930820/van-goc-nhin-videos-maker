@@ -11,6 +11,7 @@ import {
   Storyboard
 } from '../domain/storyboard-schemas.js';
 import { ImageGenerationProvider, ProviderError, RetryPolicy } from '../ports/providers.js';
+import { compositeOfficialCharacterOnScene } from '../engine/character-compositor.js';
 import { ImagePromptBuilder } from '../prompts/vgn-image-prompt.js';
 
 export function computeFileSha256(filePath: string): string {
@@ -80,7 +81,10 @@ export class ImageGenerationService {
     for (let i = 0; i < storyboard.scenes.length; i++) {
       const scene = storyboard.scenes[i]!;
       const dbScene = dbScenes[i]!;
-      const { prompt, promptVersion } = this.promptBuilder.build(scene, character);
+      const useBackgroundComposite = !this.imageProvider.capabilities.supportsReferenceImage;
+      const { prompt, promptVersion } = this.promptBuilder.build(scene, character, {
+        backgroundOnly: useBackgroundComposite,
+      });
 
       const inputHash = createHash('sha256')
         .update(
@@ -152,6 +156,13 @@ export class ImageGenerationService {
         }
       }
       if (lastErr || !genRes) throw lastErr;
+
+      if (useBackgroundComposite) {
+        await compositeOfficialCharacterOnScene({
+          backgroundPath: genRes.assetPath,
+          scene,
+        });
+      }
 
       const tech = await this.validator.validateTechnical(genRes.assetPath, {
         expectedAspectRatio: options.expectedAspectRatio

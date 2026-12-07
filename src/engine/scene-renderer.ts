@@ -46,7 +46,7 @@ function runFfmpeg(args: string[], timeoutMs = 60000): Promise<void> {
   });
 }
 
-function buildCameraFilter(
+export function buildCameraFilter(
   motion: CameraMotion,
   width: number,
   height: number,
@@ -55,11 +55,13 @@ function buildCameraFilter(
   bgColor: string,
 ): string {
   const totalFrames = Math.max(1, Math.round(durationS * fps));
+  const denom = Math.max(1, totalFrames - 1);
+  const subtleZoomIn = `scale=${width * 2}:${height * 2}:force_original_aspect_ratio=decrease,pad=${width * 2}:${height * 2}:(ow-iw)/2:(oh-ih)/2:color=${bgColor},zoompan=z='min(1.0+0.04*(on/${denom}),1.04)':d=${totalFrames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${width}x${height}:fps=${fps}`;
+
   switch (motion) {
     case 'static':
-      return `scale=${width}:${height}:force_original_aspect_ratio=decrease,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=${bgColor}`;
     case 'zoom_in':
-      return `scale=${width * 2}:${height * 2}:force_original_aspect_ratio=decrease,pad=${width * 2}:${height * 2}:(ow-iw)/2:(oh-ih)/2:color=${bgColor},zoompan=z='min(zoom+0.0008,1.12)':d=${totalFrames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${width}x${height}:fps=${fps}`;
+      return subtleZoomIn;
     case 'zoom_out':
       return `scale=${width * 2}:${height * 2}:force_original_aspect_ratio=decrease,pad=${width * 2}:${height * 2}:(ow-iw)/2:(oh-ih)/2:color=${bgColor},zoompan=z='max(1.12-0.0008*on,1.0)':d=${totalFrames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${width}x${height}:fps=${fps}`;
     case 'pan':

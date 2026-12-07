@@ -123,7 +123,39 @@ export class StoryboardService {
     }
     if (lastErr) throw lastErr;
 
-    const parsed = StoryboardSchema.safeParse(rawResult);
+    const supportedActions = new Set([
+      'idle_breathing',
+      'walking',
+      'sitting',
+      'thinking',
+      'disappointed',
+      'pointing',
+    ]);
+    const actionFallback: Record<string, string> = {
+      running: 'walking',
+      head_nod: 'idle_breathing',
+      head_turn: 'idle_breathing',
+      bowing: 'idle_breathing',
+    };
+    const normalizedRaw =
+      rawResult && typeof rawResult === 'object' && !Array.isArray(rawResult)
+        ? {
+            jobId,
+            scriptVersionId,
+            ...(rawResult as Record<string, unknown>),
+            scenes: Array.isArray((rawResult as Record<string, unknown>)['scenes'])
+              ? ((rawResult as { scenes: Array<Record<string, unknown>> }).scenes).map((sc) => {
+                  const act = typeof sc?.['characterAction'] === 'string' ? sc['characterAction'] : '';
+                  const mode = sc?.['animationMode'];
+                  if ((mode === undefined || mode === '2D_RIG') && act && !supportedActions.has(act)) {
+                    return { ...sc, characterAction: actionFallback[act] ?? 'idle_breathing' };
+                  }
+                  return sc;
+                })
+              : (rawResult as Record<string, unknown>)['scenes'],
+          }
+        : rawResult;
+    const parsed = StoryboardSchema.safeParse(normalizedRaw);
     if (!parsed.success) {
       throw new ProviderError(
         'VALIDATION_ERROR',

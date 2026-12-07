@@ -26,6 +26,8 @@ export interface SubtitleOptions {
   marginH?: number;
   emphasisOverlays?: EmphasisTextOverlay[];
   hookTitle?: HookTitle;
+  persistentHookTitle?: boolean;
+  totalDurationS?: number;
 }
 
 export interface SubtitleCue {
@@ -112,6 +114,7 @@ export class SubtitleGenerator {
     const maxCharsPerLine = options.maxCharsPerLine ?? 32;
     const maxLines = options.maxLines ?? 2;
     const maxOverlapToleranceS = options.maxOverlapToleranceS ?? 0.05;
+    const maxCueChars = Math.max(84, maxCharsPerLine * maxLines);
 
     const cues: SubtitleCue[] = [];
     let prevEnd = 0;
@@ -129,18 +132,62 @@ export class SubtitleGenerator {
         );
       }
 
-      const startTime = i > 0 && seg.startTime < prevEnd ? prevEnd : seg.startTime;
-      const endTime = Math.max(startTime + 0.05, seg.endTime);
-      prevEnd = endTime;
+      const segStart = i > 0 && seg.startTime < prevEnd ? prevEnd : seg.startTime;
+      const segEnd = Math.max(segStart + 0.05, seg.endTime);
+      prevEnd = segEnd;
 
-      const lines = wrapVietnameseLines(seg.text, maxCharsPerLine, maxLines);
-      cues.push({
-        index: i + 1,
-        startTime,
-        endTime,
-        text: seg.text.normalize('NFC').trim(),
-        lines,
-      });
+      const cleanText = seg.text.normalize('NFC').replace(/\s+/g, ' ').trim();
+      const words = cleanText.split(' ').filter(Boolean);
+
+      const shouldSplit =
+        (parsed.segments.length === 1 && cleanText.length > maxCueChars) || cleanText.length > 100;
+
+      // Split long segments (e.g. single-segment Whisper output) into short 1-2 line cues
+      // so subtitles never overflow horizontally off the 1080px canvas.
+      if (!shouldSplit || words.length <= 4) {
+        const lines = wrapVietnameseLines(cleanText, maxCharsPerLine, maxLines);
+        cues.push({
+          index: cues.length + 1,
+          startTime: segStart,
+          endTime: segEnd,
+          text: cleanText,
+          lines,
+        });
+      } else {
+        const chunks: string[] = [];
+        let acc = '';
+        for (const w of words) {
+          const next = acc ? `${acc} ${w}` : w;
+          if (next.length <= maxCueChars || !acc) {
+            acc = next;
+          } else {
+            chunks.push(acc);
+            acc = w;
+          }
+        }
+        if (acc) chunks.push(acc);
+
+        const totalWords = Math.max(1, words.length);
+        const totalDur = segEnd - segStart;
+        let cursor = segStart;
+        for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
+          const chunkText = chunks[cIdx]!;
+          const chunkWords = chunkText.split(' ').length;
+          const chunkEnd =
+            cIdx === chunks.length - 1
+              ? segEnd
+              : Number((cursor + totalDur * (chunkWords / totalWords)).toFixed(3));
+          const lines = wrapVietnameseLines(chunkText, maxCharsPerLine, maxLines);
+          cues.push({
+            index: cues.length + 1,
+            startTime: Number(cursor.toFixed(3)),
+            endTime: Math.max(Number((cursor + 0.05).toFixed(3)), chunkEnd),
+            text: chunkText,
+            lines,
+          });
+          cursor = chunkEnd;
+        }
+      }
     }
 
     return cues;
@@ -152,7 +199,7 @@ export class SubtitleGenerator {
    */
   toAss(alignment: SpeechAlignmentResult, options: SubtitleOptions = {}): string {
     const cues = this.buildCues(alignment, options);
-    const fontSize = options.fontSize ?? 50;
+    const fontSize = options.fontSize ?? 54;
     const marginV = options.marginV ?? 540;
     const marginH = options.marginH ?? 80;
     const emphasisOverlays = (options.emphasisOverlays ?? []).map((e) =>
@@ -176,9 +223,9 @@ export class SubtitleGenerator {
       '',
       '[V4+ Styles]',
       'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
-      `Style: Default,Segoe UI,${fontSize},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,2,${marginH},${marginH},${marginV},1`,
+      `Style: Default,Segoe UI,${fontSize},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,4,2,2,${marginH},${marginH},${marginV},1`,
       `Style: Emphasis,Segoe UI,${fontSize + 6},&H0066CCFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,5,${marginH},${marginH},0,1`,
-      `Style: HookTitle,Segoe UI,68,&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,4,2,5,${marginH},${marginH},0,1`,
+      `Style: HookTitle,Segoe UI,88,&H00FFFFFF,&H000000FF,&H00008CFF,&HB0000000,-1,0,0,0,100,100,1.5,0,1,6,4,5,${marginH},${marginH},0,1`,
       '',
       '[Events]',
       'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
@@ -215,17 +262,23 @@ export class SubtitleGenerator {
     const hookEvents: string[] = [];
     if (hookTitle) {
       const start = formatAssTimestamp(0);
-      const end = formatAssTimestamp(hookTitle.displayDuration);
-      const lines = wrapVietnameseLines(hookTitle.text, 24, 2);
+      const lastCueEnd = cues.length > 0 ? cues[cues.length - 1]!.endTime : hookTitle.displayDuration;
+      const hookEndS = options.persistentHookTitle
+        ? Math.max(options.totalDurationS ?? lastCueEnd, lastCueEnd, hookTitle.displayDuration)
+        : hookTitle.displayDuration;
+      const end = formatAssTimestamp(hookEndS);
+      const lines = wrapVietnameseLines(hookTitle.text, 19, 2);
       const text = lines.join('\\N');
       const { x, y } = hookTitle.position;
       let tag = `\\pos(${x},${y})`;
-      if (hookTitle.animationPreset === 'fade_in_subtle') {
-        tag = `\\pos(${x},${y})\\fad(180,180)`;
-      } else if (hookTitle.animationPreset === 'pop_scale_subtle') {
-        tag = `\\pos(${x},${y})\\fscx92\\fscy92\\t(0,220,\\fscx100\\fscy100)\\fad(120,150)`;
-      } else if (hookTitle.animationPreset === 'slide_up_subtle') {
-        tag = `\\move(${x},${y + 20},${x},${y},0,220)\\fad(150,150)`;
+      if (!options.persistentHookTitle) {
+        if (hookTitle.animationPreset === 'fade_in_subtle') {
+          tag = `\\pos(${x},${y})\\fad(180,180)`;
+        } else if (hookTitle.animationPreset === 'pop_scale_subtle') {
+          tag = `\\pos(${x},${y})\\fscx92\\fscy92\\t(0,220,\\fscx100\\fscy100)\\fad(120,150)`;
+        } else if (hookTitle.animationPreset === 'slide_up_subtle') {
+          tag = `\\move(${x},${y + 20},${x},${y},0,220)\\fad(150,150)`;
+        }
       }
       hookEvents.push(`Dialogue: 2,${start},${end},HookTitle,,0,0,0,,{${tag}}${text}`);
     }

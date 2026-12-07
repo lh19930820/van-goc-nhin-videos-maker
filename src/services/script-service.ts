@@ -4,6 +4,7 @@ import type { AppDatabase, SqliteClient } from '../db/client.js';
 import { jobEventLogs, reelJobs, scriptVersions } from '../db/schema.js';
 import { ScriptQualityReport, ScriptQualityValidator } from '../domain/script-quality-validator.js';
 import {
+  countVietnameseWords,
   ScriptContent,
   ScriptContentSchema,
   TopicInput,
@@ -63,7 +64,23 @@ export class ScriptService {
     }
     if (lastErr) throw lastErr;
 
-    const parsed = ScriptContentSchema.safeParse(rawResult);
+    let normalizedRaw = rawResult;
+    if (
+      rawResult &&
+      typeof rawResult === 'object' &&
+      !Array.isArray(rawResult) &&
+      Array.isArray((rawResult as Record<string, unknown>)['segments'])
+    ) {
+      const segs = (rawResult as { segments: Array<{ text?: unknown }> }).segments;
+      const computedWords = segs
+        .map((s) => (typeof s?.text === 'string' ? countVietnameseWords(s.text) : 0))
+        .reduce((a, b) => a + b, 0);
+      if (computedWords > 0) {
+        normalizedRaw = { ...(rawResult as Record<string, unknown>), totalWordCount: computedWords };
+      }
+    }
+
+    const parsed = ScriptContentSchema.safeParse(normalizedRaw);
     if (!parsed.success) {
       throw new ProviderError(
         'VALIDATION_ERROR',

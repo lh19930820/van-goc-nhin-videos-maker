@@ -1,9 +1,19 @@
-import { createReadStream, existsSync, readFileSync, statSync } from 'node:fs';
+import { and, desc, eq } from 'drizzle-orm';
+import { randomUUID } from 'node:crypto';
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http';
 import { dirname, join } from 'node:path';
+import { OpenAiCompatibleLlmAdapter } from '../adapters/llm-provider.js';
 import { AppDatabase, SqliteClient } from '../db/client.js';
+import { fanpageConfigs, reelJobs, videoVersions } from '../db/schema.js';
+import { CaptionService } from '../services/caption-service.js';
+import { HookTitleService } from '../services/hook-title-service.js';
 import { HumanReviewService } from '../services/human-review-service.js';
+import { JobService } from '../services/job-service.js';
+import { PipelineWorker } from '../services/pipeline-worker.js';
+import { ScriptService } from '../services/script-service.js';
 import { renderReviewDashboardHtml, ReviewDashboardViewModel } from './review-dashboard.js';
+import { renderTopicInputPageHtml, TopicInputPageViewModel } from './topic-input-page.js';
 
 export interface ReviewServerAssets {
   hookTitleText?: string;
@@ -13,14 +23,46 @@ export interface ReviewServerAssets {
 
 export class ReviewDashboardServer {
   private readonly reviewSvc: HumanReviewService;
+  private readonly jobSvc: JobService;
   private server: Server | null = null;
 
   constructor(
-    db: AppDatabase,
-    sqlite: SqliteClient,
+    private readonly db: AppDatabase,
+    private readonly sqlite: SqliteClient,
     private readonly assetsByVersion: Map<string, ReviewServerAssets> = new Map(),
+    private readonly pipelineWorker?: PipelineWorker,
   ) {
     this.reviewSvc = new HumanReviewService(db, sqlite);
+    this.jobSvc = new JobService(db, sqlite);
+  }
+
+  private buildTopicPageViewModel(): TopicInputPageViewModel {
+    const fp = this.db.select().from(fanpageConfigs).limit(1).get();
+    const jobs = this.db.select().from(reelJobs).orderBy(desc(reelJobs.createdAt)).limit(50).all();
+    const summaries = jobs.map((j) => {
+      const latestVv = this.db
+        .select()
+        .from(videoVersions)
+        .where(and(eq(videoVersions.jobId, j.id), eq(videoVersions.audioStatus, 'INTEGRATED')))
+        .orderBy(desc(videoVersions.assemblyVersion))
+        .limit(1)
+        .get();
+      return {
+        id: j.id,
+        topic: j.topic,
+        status: j.status,
+        currentStage: j.currentStage,
+        errorMessage: j.errorMessage ?? null,
+        createdAt: j.createdAt,
+        latestVideoVersionId: latestVv?.id ?? null,
+      };
+    });
+    return {
+      fanpageId: fp?.id ?? 'default',
+      brandName: fp?.brandName ?? 'Vạn Góc Nhìn',
+      slogan: fp?.slogan ?? 'Một thế giới, muôn cách nhìn.',
+      jobs: summaries,
+    };
   }
 
   private resolveCoverPath(videoOutputPath: string, overridePath?: string): string {
@@ -126,6 +168,326 @@ export class ReviewDashboardServer {
   private handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = (req.url ?? '/').split('?')[0]!;
 
+    if (req.method === 'GET' && url === '/') {
+      const vm = this.buildTopicPageViewModel();
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(renderTopicInputPageHtml(vm));
+      return;
+    }
+
+    if (req.method === 'GET' && url === '/api/jobs') {
+      const vm = this.buildTopicPageViewModel();
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ jobs: vm.jobs }));
+      return;
+    }
+
+    if (req.method === 'POST' && url === '/api/drafts') {
+      try {
+        const body = (await this.readJsonBody(req)) as Record<string, unknown>;
+        const rawTopic = typeof body['topic'] === 'string' ? body['topic'].trim() : '';
+        if (rawTopic.length < 3) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Vui lòng nhập chủ đề (tối thiểu 3 ký tự).' }));
+          return;
+        }
+        const fp =
+          (typeof body['fanpageId'] === 'string'
+            ? this.db.select().from(fanpageConfigs).where(eq(fanpageConfigs.id, body['fanpageId'])).get()
+            : undefined) ?? this.db.select().from(fanpageConfigs).limit(1).get();
+        if (!fp) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'No FanpageConfig registered in database.' }));
+          return;
+        }
+        const voiceId: 'vi-VN-NamMinhNeural' | 'vi-VN-HoaiMyNeural' =
+          body['voiceId'] === 'vi-VN-NamMinhNeural' || body['voiceId'] === 'vi-VN-HoaiMyNeural'
+            ? body['voiceId']
+            : fp.voiceId === 'vi-VN-HoaiMyNeural'
+              ? 'vi-VN-HoaiMyNeural'
+              : 'vi-VN-NamMinhNeural';
+
+        const created = this.jobSvc.createReelJob({
+          fanpageId: fp.id,
+          idempotencyKey: `draft-${randomUUID()}`,
+          topic: rawTopic,
+          tone: 'thoughtful-empathetic',
+          voiceId,
+        });
+
+        // Hold job in draft state until user clicks "Làm video"
+        this.db
+          .update(reelJobs)
+          .set({ lockedBy: 'DRAFT_PREVIEW', currentStage: 'HOOK_TITLE_GENERATION' })
+          .where(eq(reelJobs.id, created.job.id))
+          .run();
+
+        const llm = this.pipelineWorker?.getLlmProvider() ?? new OpenAiCompatibleLlmAdapter();
+        const scriptSvc = new ScriptService(this.db, this.sqlite, llm);
+        const hookSvc = new HookTitleService();
+        const captionSvc = new CaptionService();
+        const gen = await scriptSvc.generateScript(created.job.id, {
+          topic: rawTopic,
+          tone: 'thoughtful-empathetic',
+        });
+        const hooks = await hookSvc.generateCoverAndVideoHooksWithLlm(
+          {
+            scriptVersionId: gen.scriptVersion.id,
+            script: gen.content,
+            preferredStyle: 'CURIOSITY',
+          },
+          llm,
+        );
+        const captionRes = await captionSvc.generateReelCaption(
+          {
+            script: gen.content,
+            hookTitleText: hooks.inVideoHookTitle.text,
+          },
+          llm,
+        );
+
+        const outBase = this.pipelineWorker?.getOutputBaseDir() ?? join(process.cwd(), 'assets', 'jobs');
+        const jobDir = join(outBase, created.job.id);
+        mkdirSync(jobDir, { recursive: true });
+        writeFileSync(
+          join(jobDir, 'pipeline-checkpoint.json'),
+          JSON.stringify(
+            {
+              jobId: created.job.id,
+              completedStages: ['TOPIC_INPUT', 'SCRIPT_GENERATION'],
+              stageDurationsMs: {},
+              topicSnapshot: { topic: rawTopic, tone: 'thoughtful-empathetic' },
+              scriptVersionId: gen.scriptVersion.id,
+              scriptContent: gen.content,
+              coverHookTitle: hooks.coverHookTitle,
+              hookTitle: hooks.inVideoHookTitle,
+              captionText: captionRes.caption,
+            },
+            null,
+            2,
+          ),
+          'utf-8',
+        );
+
+        res.writeHead(201, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            jobId: created.job.id,
+            scriptVersionId: gen.scriptVersion.id,
+            topic: rawTopic,
+            voiceId,
+            hookTitle: hooks.inVideoHookTitle.text,
+            caption: captionRes.caption,
+            script: gen.content,
+          }),
+        );
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: (err as Error).message }));
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && url.startsWith('/api/drafts/') && url.endsWith('/rewrite')) {
+      const jobId = decodeURIComponent(url.slice('/api/drafts/'.length, url.length - '/rewrite'.length));
+      try {
+        const job = this.db.select().from(reelJobs).where(eq(reelJobs.id, jobId)).get();
+        if (!job) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Job not found' }));
+          return;
+        }
+        const body = (await this.readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+        const feedback = typeof body['feedback'] === 'string' ? body['feedback'].trim() : undefined;
+
+        const llm = this.pipelineWorker?.getLlmProvider() ?? new OpenAiCompatibleLlmAdapter();
+        const scriptSvc = new ScriptService(this.db, this.sqlite, llm);
+        const hookSvc = new HookTitleService();
+        const captionSvc = new CaptionService();
+        const gen = await scriptSvc.generateScript(jobId, {
+          topic: job.topic,
+          tone: 'thoughtful-empathetic',
+          additionalInstructions:
+            feedback || 'Viết một góc nhìn hoặc cách mở đầu mới cuốn hút và giàu cảm xúc hơn bản trước.',
+        });
+        const hooks = await hookSvc.generateCoverAndVideoHooksWithLlm(
+          {
+            scriptVersionId: gen.scriptVersion.id,
+            script: gen.content,
+            preferredStyle: 'CURIOSITY',
+          },
+          llm,
+        );
+        const captionRes = await captionSvc.generateReelCaption(
+          {
+            script: gen.content,
+            hookTitleText: hooks.inVideoHookTitle.text,
+          },
+          llm,
+        );
+
+        const outBase = this.pipelineWorker?.getOutputBaseDir() ?? join(process.cwd(), 'assets', 'jobs');
+        const jobDir = join(outBase, jobId);
+        mkdirSync(jobDir, { recursive: true });
+        writeFileSync(
+          join(jobDir, 'pipeline-checkpoint.json'),
+          JSON.stringify(
+            {
+              jobId,
+              completedStages: ['TOPIC_INPUT', 'SCRIPT_GENERATION'],
+              stageDurationsMs: {},
+              topicSnapshot: { topic: job.topic, tone: 'thoughtful-empathetic' },
+              scriptVersionId: gen.scriptVersion.id,
+              scriptContent: gen.content,
+              coverHookTitle: hooks.coverHookTitle,
+              hookTitle: hooks.inVideoHookTitle,
+              captionText: captionRes.caption,
+            },
+            null,
+            2,
+          ),
+          'utf-8',
+        );
+
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            jobId,
+            scriptVersionId: gen.scriptVersion.id,
+            topic: job.topic,
+            hookTitle: hooks.inVideoHookTitle.text,
+            caption: captionRes.caption,
+            script: gen.content,
+          }),
+        );
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: (err as Error).message }));
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && url.startsWith('/api/drafts/') && url.endsWith('/produce')) {
+      const jobId = decodeURIComponent(url.slice('/api/drafts/'.length, url.length - '/produce'.length));
+      try {
+        const job = this.db.select().from(reelJobs).where(eq(reelJobs.id, jobId)).get();
+        if (!job) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Job not found' }));
+          return;
+        }
+        const body = (await this.readJsonBody(req).catch(() => ({}))) as Record<string, unknown>;
+        const hookTitleOverride =
+          typeof body['hookTitleText'] === 'string' && body['hookTitleText'].trim().length >= 3
+            ? body['hookTitleText'].trim()
+            : undefined;
+
+        const outBase = this.pipelineWorker?.getOutputBaseDir() ?? join(process.cwd(), 'assets', 'jobs');
+        const cpPath = join(outBase, jobId, 'pipeline-checkpoint.json');
+        if (existsSync(cpPath)) {
+          const cp = JSON.parse(readFileSync(cpPath, 'utf-8')) as {
+            completedStages?: string[];
+            scriptVersionId?: string;
+            hookTitle?: Record<string, unknown>;
+          };
+          if (cp.scriptVersionId) {
+            const llm = this.pipelineWorker?.getLlmProvider() ?? new OpenAiCompatibleLlmAdapter();
+            const scriptSvc = new ScriptService(this.db, this.sqlite, llm);
+            scriptSvc.approveScriptVersion(cp.scriptVersionId);
+          }
+          if (hookTitleOverride && cp.hookTitle) {
+            cp.hookTitle = {
+              ...cp.hookTitle,
+              text: hookTitleOverride,
+              lineCount: hookTitleOverride.length > 19 ? 2 : 1,
+              position: { x: 540, y: 450 },
+            };
+          }
+          cp.completedStages = [
+            'TOPIC_INPUT',
+            'SCRIPT_GENERATION',
+            'SCRIPT_QUALITY_VALIDATION',
+            'HOOK_TITLE_GENERATION',
+          ];
+          writeFileSync(cpPath, JSON.stringify(cp, null, 2), 'utf-8');
+        }
+
+        this.db
+          .update(reelJobs)
+          .set({ status: 'PENDING', lockedBy: null, updatedAt: new Date().toISOString() })
+          .where(eq(reelJobs.id, jobId))
+          .run();
+
+        this.pipelineWorker?.trigger();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ jobId, status: 'PENDING' }));
+      } catch (err) {
+        res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: (err as Error).message }));
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && url === '/api/jobs') {
+      try {
+        const body = (await this.readJsonBody(req)) as Record<string, unknown>;
+        const rawTopic = typeof body['topic'] === 'string' ? body['topic'].trim() : '';
+        if (rawTopic.length < 3) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'Topic is required and must be at least 3 characters.' }));
+          return;
+        }
+        const fp =
+          (typeof body['fanpageId'] === 'string'
+            ? this.db.select().from(fanpageConfigs).where(eq(fanpageConfigs.id, body['fanpageId'])).get()
+            : undefined) ?? this.db.select().from(fanpageConfigs).limit(1).get();
+        if (!fp) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'No FanpageConfig registered in database.' }));
+          return;
+        }
+        const created = this.jobSvc.createReelJob({
+          fanpageId: fp.id,
+          idempotencyKey:
+            typeof body['idempotencyKey'] === 'string' && body['idempotencyKey'].length >= 4
+              ? body['idempotencyKey']
+              : `topic-${randomUUID()}`,
+          topic: rawTopic,
+          referenceMaterial: typeof body['referenceMaterial'] === 'string' ? body['referenceMaterial'] : undefined,
+          targetDurationSeconds:
+            typeof body['targetDurationSeconds'] === 'number' ? body['targetDurationSeconds'] : undefined,
+          tone: typeof body['tone'] === 'string' ? body['tone'] : undefined,
+          targetAudience: typeof body['targetAudience'] === 'string' ? body['targetAudience'] : undefined,
+          preferredAngle: typeof body['preferredAngle'] === 'string' ? body['preferredAngle'] : undefined,
+          voiceId:
+            body['voiceId'] === 'vi-VN-NamMinhNeural' || body['voiceId'] === 'vi-VN-HoaiMyNeural'
+              ? body['voiceId']
+              : undefined,
+        });
+        this.pipelineWorker?.trigger();
+        res.writeHead(201, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(created));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: (err as Error).message }));
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && url.startsWith('/api/jobs/') && url.endsWith('/retry')) {
+      const jobId = decodeURIComponent(url.slice('/api/jobs/'.length, url.length - '/retry'.length));
+      try {
+        const retried = this.jobSvc.retryJob(jobId);
+        this.pipelineWorker?.trigger();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ job: retried, topicSnapshot: this.jobSvc.getTopicSnapshot(jobId) }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: (err as Error).message }));
+      }
+      return;
+    }
+
     if (req.method === 'GET' && url.startsWith('/review/')) {
       const id = decodeURIComponent(url.slice('/review/'.length));
       const vm = this.buildViewModel(id);
@@ -205,6 +567,24 @@ export class ReviewDashboardServer {
         'Content-Type': 'video/mp4',
         'Content-Length': st.size,
         'Accept-Ranges': 'bytes',
+      });
+      createReadStream(pkg.videoVersion.outputPath).pipe(res);
+      return;
+    }
+
+    if (req.method === 'GET' && url.startsWith('/media/download/')) {
+      const id = decodeURIComponent(url.slice('/media/download/'.length));
+      const pkg = this.reviewSvc.getReviewPackage(id);
+      if (!pkg || !existsSync(pkg.videoVersion.outputPath)) {
+        res.writeHead(404);
+        res.end('Video not found');
+        return;
+      }
+      const st = statSync(pkg.videoVersion.outputPath);
+      res.writeHead(200, {
+        'Content-Type': 'video/mp4',
+        'Content-Length': st.size,
+        'Content-Disposition': `attachment; filename="van-goc-nhin-${id.slice(0, 8)}.mp4"`,
       });
       createReadStream(pkg.videoVersion.outputPath).pipe(res);
       return;

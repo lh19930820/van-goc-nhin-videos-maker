@@ -139,10 +139,16 @@ describe('Phase 7B.2 — Storyboard Generation & Scene Records', () => {
     ctx.sqlite.close();
   });
 
-  it('1. StoryboardSchema validates 5-6 scenes and rejects <5 or >6 scenes', () => {
+  it('1. StoryboardSchema validates dynamic scene counts (e.g. 3, 5, 8) and rejects <2 or mismatched totalScenes', () => {
     const valid = makeStoryboard(jobId, approvedScriptId);
     expect(StoryboardSchema.safeParse(valid).success).toBe(true);
-    expect(StoryboardSchema.safeParse({ ...valid, totalScenes: 4, scenes: valid.scenes.slice(0, 4) }).success).toBe(
+    expect(StoryboardSchema.safeParse({ ...valid, totalScenes: 3, scenes: valid.scenes.slice(0, 3) }).success).toBe(
+      true
+    );
+    expect(StoryboardSchema.safeParse({ ...valid, totalScenes: 1, scenes: valid.scenes.slice(0, 1) }).success).toBe(
+      false
+    );
+    expect(StoryboardSchema.safeParse({ ...valid, totalScenes: 21, scenes: Array.from({ length: 21 }, (_, i) => ({ ...valid.scenes[0]!, sceneIndex: i })) }).success).toBe(
       false
     );
   });

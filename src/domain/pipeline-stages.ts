@@ -42,7 +42,12 @@ export function assertProductionReadiness(
 ): void {
   if (mode !== 'PRODUCTION') return;
 
-  const nonProd = providers.filter((p) => p.tier !== 'PRODUCTION' || !p.commercialLicensed);
+  const nonProd = providers.filter(
+    (p) =>
+      p.tier !== 'PRODUCTION' ||
+      !p.commercialLicensed ||
+      /^mock[-_]/i.test(p.providerName),
+  );
   if (nonProd.length > 0) {
     throw new Error(
       `ProductionReadinessError: Cannot run in PRODUCTION mode with non-production or unlicensed providers: ${nonProd

@@ -142,7 +142,7 @@ export class NarrationService {
       throw new Error(`Refusing to overwrite existing audio file: ${outputPath}`);
     }
 
-    const policy: RetryPolicy = options.retryPolicy ?? { maxRetries: 2, timeoutMs: 20000, backoffMs: 200 };
+    const policy: RetryPolicy = options.retryPolicy ?? { maxRetries: 2, timeoutMs: 60000, backoffMs: 500 };
     let synthRes: { filePath: string; durationSeconds: number; checksum: string } | undefined;
     let lastErr: unknown;
     for (let attempt = 0; attempt <= policy.maxRetries; attempt++) {
