@@ -9,6 +9,8 @@ export interface SceneVisualEvaluation {
   naturalIntegration: boolean;
   notRepetitive: boolean;
   headNotCropped?: boolean;
+  styleConsistent?: boolean;
+  meaningAligned?: boolean;
   passed: boolean;
   reason: string;
   suggestedPromptFix?: string;
@@ -78,15 +80,17 @@ export class ImageRelevanceValidator {
         : `Single character profile: ${input.storyboard.characterProfileId}`;
 
     const scenesText = input.storyboard.scenes
-      .map(
-        (s) =>
-          `Scene ${s.sceneIndex}: narration="${s.dialogueText}" | characterIds=${JSON.stringify(s.characterIds ?? [])} | expectedVisual="${s.visualDescription}" | camera="${s.cameraDirection}"`,
-      )
+      .map((s) => {
+        const sem = s.semanticAnalysis
+          ? ` | coreMeaning="${s.semanticAnalysis.coreMeaning}" | emotionalTone="${s.semanticAnalysis.emotionalTone}"${s.semanticAnalysis.visualMetaphor ? ` | visualMetaphor="${s.semanticAnalysis.visualMetaphor}"` : ''}`
+          : '';
+        return `Scene ${s.sceneIndex}: narration="${s.dialogueText}"${sem} | characterIds=${JSON.stringify(s.characterIds ?? [])} | expectedVisual="${s.visualDescription}" | camera="${s.cameraDirection}"`;
+      })
       .join('\n');
 
     const promptText = [
       `You are a Visual Quality & Continuity Reviewer for a short-form Vietnamese story Reel.`,
-      `Review ALL provided scene images TOGETHER against the narration and Character Reference Profiles.`,
+      `Review ALL provided scene images TOGETHER against the narration, semantic meaning, visual style, and Character Reference Profiles.`,
       `Video Visual Style: ${input.storyboard.visualStyle ?? 'coherent editorial illustration'}`,
       `Character Profiles: ${profilesText}`,
       `Scenes & Narration:\n${scenesText}`,
@@ -98,10 +102,12 @@ export class ImageRelevanceValidator {
       `4. naturalIntegration: Are characters naturally integrated into the environment with matching lighting, cast/contact shadows, grounded feet/hands, coherent scale & perspective, and unified style (no pasted sticker/cutout edges)?`,
       `5. notRepetitive: Is this scene visually distinct from neighboring scenes?`,
       `6. headNotCropped: Verify NO character head, eyes, or forehead is cut off at the top edge of the frame (unless an explicit close-up on hands/objects without face). If a character's head is cropped, set passed=false and suggestedPromptFix="zoom out to medium-wide shot with full head and generous headroom above".`,
+      `7. styleConsistent: Does the rendering style match the Video Visual Style consistently with neighboring scenes?`,
+      `8. meaningAligned: Does the image convey the scene's coreMeaning, emotionalTone, and visualMetaphor (when provided)?`,
       ``,
       `Return ONLY valid JSON:`,
       `{`,
-      `  "overallCoherenceNotes": "short summary of story continuity, natural integration, and character consistency",`,
+      `  "overallCoherenceNotes": "short summary of story continuity, visual style, semantic alignment, and character consistency",`,
       `  "sceneEvaluations": [`,
       `    {`,
       `      "sceneIndex": 0,`,
@@ -111,6 +117,8 @@ export class ImageRelevanceValidator {
       `      "naturalIntegration": true,`,
       `      "notRepetitive": true,`,
       `      "headNotCropped": true,`,
+      `      "styleConsistent": true,`,
+      `      "meaningAligned": true,`,
       `      "passed": true,`,
       `      "reason": "brief explanation",`,
       `      "suggestedPromptFix": "optional concrete fix if passed is false"`,

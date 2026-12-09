@@ -195,6 +195,7 @@ export class ImageGenerationService {
             inputSnapshotJson: JSON.stringify({
               inputHash,
               promptVersion,
+              prompt,
               modelVersion: genRes.modelVersion,
               characterReferenceChecksum: referenceChecksum,
               supportsReferenceImage: Boolean(this.imageProvider.capabilities.supportsReferenceImage)
@@ -208,7 +209,7 @@ export class ImageGenerationService {
 
         this.db
           .update(sceneRecords)
-          .set({ imageAssetPath: tech.filePath, providerUsed: this.imageProvider.name, updatedAt: now })
+          .set({ imageAssetPath: tech.filePath, imagePrompt: prompt, providerUsed: this.imageProvider.name, updatedAt: now })
           .where(eq(sceneRecords.id, dbScene.id))
           .run();
 
@@ -256,6 +257,21 @@ export class ImageGenerationService {
       });
       this.lastValidationReport = report;
 
+      if (!report.visualValidationVerified) {
+        this.db
+          .insert(jobEventLogs)
+          .values({
+            id: randomUUID(),
+            jobId,
+            sceneIndex: null,
+            stage: 'IMAGE_GENERATION',
+            level: 'WARN',
+            message: report.overallCoherenceNotes,
+            createdAt: new Date().toISOString(),
+          })
+          .run();
+      }
+
       if (report.visualValidationVerified && !report.passed) {
         const failed = report.sceneEvaluations.filter((e) => !e.passed);
         for (const f of failed) {
@@ -280,8 +296,81 @@ export class ImageGenerationService {
             const regenTech = await this.validator.validateTechnical(regenRes.assetPath, {
               expectedAspectRatio: options.expectedAspectRatio,
             });
+
+            const sceneId = results[idx]!.sceneId;
+            const now = new Date().toISOString();
+            const maxRow = this.db
+              .select({ maxNum: sql<number>`COALESCE(MAX(${sceneAttempts.attemptNumber}), 0)` })
+              .from(sceneAttempts)
+              .where(eq(sceneAttempts.sceneId, sceneId))
+              .get();
+            const regenAttemptNumber = (maxRow?.maxNum ?? 0) + 1;
+            const regenAttemptId = randomUUID();
+
+            this.sqlite.exec('BEGIN IMMEDIATE');
+            try {
+              this.db
+                .insert(sceneAttempts)
+                .values({
+                  id: regenAttemptId,
+                  sceneId,
+                  attemptNumber: regenAttemptNumber,
+                  status: 'COMPLETED',
+                  providerUsed: this.imageProvider.name,
+                  inputSnapshotJson: JSON.stringify({
+                    inputHash: regenHash,
+                    promptVersion: regenPrompt.promptVersion,
+                    prompt: regenPrompt.prompt,
+                    regeneratedFromReason: f.reason,
+                    modelVersion: regenRes.modelVersion,
+                    characterReferenceChecksum: referenceChecksum,
+                    supportsReferenceImage: Boolean(this.imageProvider.capabilities.supportsReferenceImage),
+                  }),
+                  outputAssetPath: regenTech.filePath,
+                  startedAt: now,
+                  completedAt: now,
+                  createdAt: now,
+                })
+                .run();
+
+              this.db
+                .update(sceneRecords)
+                .set({
+                  imageAssetPath: regenTech.filePath,
+                  imagePrompt: regenPrompt.prompt,
+                  providerUsed: this.imageProvider.name,
+                  updatedAt: now,
+                })
+                .where(eq(sceneRecords.id, sceneId))
+                .run();
+
+              this.db
+                .insert(jobEventLogs)
+                .values({
+                  id: randomUUID(),
+                  jobId,
+                  sceneIndex: f.sceneIndex,
+                  stage: 'IMAGE_GENERATION',
+                  level: 'INFO',
+                  message: `Regenerated image attempt #${regenAttemptNumber} after visual review (${f.reason})`,
+                  createdAt: now,
+                })
+                .run();
+
+              this.sqlite.exec('COMMIT');
+            } catch (dbErr) {
+              try {
+                this.sqlite.exec('ROLLBACK');
+              } catch {
+                // ignore
+              }
+              throw dbErr;
+            }
+
             results[idx] = {
               ...results[idx]!,
+              attemptId: regenAttemptId,
+              attemptNumber: regenAttemptNumber,
               filePath: regenTech.filePath,
               technicalValidation: regenTech,
               deduplicated: false,

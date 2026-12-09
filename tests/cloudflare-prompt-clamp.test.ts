@@ -18,6 +18,7 @@ describe('CloudflareWorkersAiImageAdapter prompt length clamp', () => {
     expect(longPrompt.length).toBeGreaterThan(2048);
     const clamped = clampCloudflarePrompt(longPrompt);
     expect(clamped.length).toBeLessThanOrEqual(2048);
+    expect(clamped).toContain('Generous headroom above head, never crop top of head.');
     expect(clamped).toContain('No text, no subtitles, no watermark, 16:9 widescreen.');
     expect(clamped.startsWith('Visual Style: warm 2D editorial storybook illustration.')).toBe(true);
   });

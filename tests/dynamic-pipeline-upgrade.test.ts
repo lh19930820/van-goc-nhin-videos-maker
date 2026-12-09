@@ -10,6 +10,7 @@ import { DEFAULT_DYNAMIC_CHARACTER_PROFILE, StoryboardSchema } from '../src/doma
 import { SubtitleGenerator, splitVietnameseSemanticChunks } from '../src/engine/subtitle-generator.js';
 import { TimelineBuilder } from '../src/engine/timeline-builder.js';
 import { ImagePromptBuilder } from '../src/prompts/vgn-image-prompt.js';
+import { buildVgnSemanticVisualPrompt, VGN_SEMANTIC_VISUAL_PROMPT_VERSION } from '../src/prompts/vgn-semantic-visual-prompt.js';
 import { buildVgnStoryboardPrompt, VGN_STORYBOARD_PROMPT_VERSION } from '../src/prompts/vgn-storyboard-prompt.js';
 
 describe('Full Dynamic Pipeline Upgrade (Phases D1-D4)', () => {
@@ -170,8 +171,9 @@ describe('Full Dynamic Pipeline Upgrade (Phases D1-D4)', () => {
     expect(timeline.totalDuration).toBeCloseTo(11.5, 2);
   });
 
-  it('D4: storyboard v2.1 encourages multi-beat visual splitting and image prompt stays compact', () => {
-    expect(VGN_STORYBOARD_PROMPT_VERSION).toBe('vgn-storyboard-v2.1');
+  it('D4: storyboard v2.3 encourages multi-beat visual splitting, semantic metaphor, and compact image prompt', () => {
+    expect(VGN_STORYBOARD_PROMPT_VERSION).toBe('vgn-storyboard-v2.3');
+    expect(VGN_SEMANTIC_VISUAL_PROMPT_VERSION).toBe('vgn-semantic-visual-v1');
     const script = ScriptContentSchema.parse({
       title: 'NGƯỜI HÙNG DƯỚI LỚP ÁO ƯỚT',
       topic: 'Người hùng đời thường',
@@ -240,5 +242,92 @@ describe('Full Dynamic Pipeline Upgrade (Phases D1-D4)', () => {
       },
     );
     expect(imgPrompt.prompt.length).toBeLessThan(1500);
+  });
+
+  it('D5: semantic analysis flows into Scene Planner and ImagePromptBuilder without raw Vietnamese script', () => {
+    const script = ScriptContentSchema.parse({
+      title: 'KHOẢNG LẶNG',
+      topic: 'Sự im lặng',
+      coreMessage: 'Im lặng không phải vô tâm.',
+      hook: 'Có những người im lặng không phải vì hết chuyện để nói.',
+      body: 'Họ chỉ đang tự thu mình lại để khỏi làm phiền ai.',
+      ending: 'Đôi khi lắng nghe là cách thương tử tế nhất.',
+      estimatedDurationSeconds: 18,
+      totalWordCount: 30,
+      language: 'vi',
+      tone: 'thoughtful-empathetic',
+      segments: [
+        { segmentIndex: 0, text: 'Có những người im lặng không phải vì hết chuyện để nói.', estimatedDurationSeconds: 6, purpose: 'HOOK' },
+        { segmentIndex: 1, text: 'Họ chỉ đang tự thu mình lại để khỏi làm phiền ai.', estimatedDurationSeconds: 6, purpose: 'DEVELOPMENT' },
+        { segmentIndex: 2, text: 'Đôi khi lắng nghe là cách thương tử tế nhất.', estimatedDurationSeconds: 6, purpose: 'ENDING' },
+      ],
+    });
+
+    const semanticPrompt = buildVgnSemanticVisualPrompt({ script });
+    expect(semanticPrompt).toContain('coreMeaning');
+    expect(semanticPrompt).toContain('visualMetaphor');
+
+    const sbPrompt = buildVgnStoryboardPrompt({
+      script,
+      semanticPlan: {
+        segments: [
+          {
+            segmentIndex: 0,
+            coreMeaning: 'Silence hides unspoken emotional weight',
+            emotionalTone: 'quiet restraint',
+            visualMetaphor: 'an untouched cup of tea cooling beside a fogged window',
+            suggestedShotFocus: 'symbolic_object',
+          },
+        ],
+      },
+    });
+    expect(sbPrompt).toContain('Semantic Analysis: coreMeaning="Silence hides unspoken emotional weight"');
+    expect(sbPrompt).toContain('visualMetaphor="an untouched cup of tea cooling beside a fogged window"');
+
+    const built = new ImagePromptBuilder().build(
+      {
+        sceneIndex: 0,
+        title: 'Cooling tea',
+        purpose: 'HOOK',
+        dialogueText: 'Có những người im lặng không phải vì hết chuyện để nói.',
+        sourceSegmentIndexes: [0],
+        estimatedDurationSeconds: 6,
+        semanticAnalysis: {
+          coreMeaning: 'Silence hides unspoken emotional weight',
+          emotionalTone: 'quiet restraint',
+          visualMetaphor: 'an untouched cup of tea cooling beside a fogged window',
+        },
+        visualDescription: 'A ceramic tea cup with fading steam on a wooden table by a rainy window',
+        characterAction: 'thinking',
+        characterExpression: 'quiet',
+        cameraDirection: 'Medium close-up',
+        backgroundDescription: 'Quiet wooden room at dusk',
+        lightingDescription: 'Soft cool window light',
+        requiresCharacter: false,
+        characterIds: [],
+        animationMode: '2D_RIG',
+        animationPrompt: 'Subtle camera push-in',
+        transitionToNext: 'cut',
+        continuityNotes: 'Keep warm wood tone',
+      },
+      DEFAULT_DYNAMIC_CHARACTER_PROFILE,
+      {
+        storyboard: {
+          storyboardVersion: 1,
+          jobId: 'j2',
+          scriptVersionId: 's2',
+          characterProfileId: 'dynamic-story-cast',
+          visualStyle: 'warm 2D editorial storybook illustration',
+          characterProfiles: [],
+          totalScenes: 2,
+          estimatedDurationSeconds: 12,
+          scenes: [],
+        } as never,
+      },
+    );
+
+    expect(built.prompt).toContain('Semantic Intent & Mood: Silence hides unspoken emotional weight (quiet restraint)');
+    expect(built.prompt).toContain('Framing Safety: 16:9 widescreen, full head with generous headroom above head');
+    expect(built.prompt).not.toContain('Có những người im lặng');
   });
 });
