@@ -261,3 +261,35 @@ export const humanReviewRecords = sqliteTable(
     index('idx_human_review_job').on(t.jobId, t.createdAt),
   ]
 );
+
+export const publishQueue = sqliteTable(
+  'publish_queue',
+  {
+    id: text('id').primaryKey(),
+    jobId: text('job_id')
+      .notNull()
+      .references(() => reelJobs.id, { onDelete: 'restrict' }),
+    videoVersionId: text('video_version_id')
+      .notNull()
+      .references(() => videoVersions.id, { onDelete: 'restrict' }),
+    caption: text('caption').notNull(),
+    coverPath: text('cover_path'),
+    scheduledAt: text('scheduled_at').notNull(),
+    timezone: text('timezone').notNull().default('Asia/Ho_Chi_Minh'),
+    status: text('status').notNull(),
+    attemptCount: integer('attempt_count').notNull().default(0),
+    lastError: text('last_error'),
+    r2ObjectKey: text('r2_object_key'),
+    r2PublicUrl: text('r2_public_url'),
+    facebookPageId: text('facebook_page_id'),
+    facebookVideoId: text('facebook_video_id'),
+    facebookPostId: text('facebook_post_id'),
+    publishedAt: text('published_at'),
+    createdAt: text('created_at').notNull(),
+    updatedAt: text('updated_at').notNull(),
+  },
+  (t) => [
+    uniqueIndex('uq_publish_queue_video_version').on(t.videoVersionId),
+    index('idx_publish_queue_status_sched').on(t.status, t.scheduledAt),
+  ]
+);

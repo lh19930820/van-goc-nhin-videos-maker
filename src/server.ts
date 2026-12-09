@@ -6,6 +6,7 @@ import { runMigrations } from './db/migrate.js';
 import { fanpageConfigs } from './db/schema.js';
 import { JobService } from './services/job-service.js';
 import { PipelineWorker } from './services/pipeline-worker.js';
+import { PublishWorker } from './services/publish-worker.js';
 import { ReviewDashboardServer } from './ui/review-server.js';
 
 function loadDotEnv(): void {
@@ -47,8 +48,8 @@ async function main(): Promise<void> {
       slug: 'van-goc-nhin',
       brandName: 'Vạn Góc Nhìn',
       slogan: 'Một thế giới, muôn cách nhìn.',
-      characterReferencePath: 'assets/characters/official/reference/official-character-reference.jpg',
-      styleProfile: { style: 'stickman-concept-a' },
+      characterReferencePath: 'dynamic-content-driven',
+      styleProfile: { style: 'content-driven-dynamic' },
       voiceProvider: 'edge-tts',
       voiceId: 'vi-VN-HoaiMyNeural',
       voiceRate: '+0%',
@@ -67,7 +68,10 @@ async function main(): Promise<void> {
   });
   worker.start();
 
-  const server = new ReviewDashboardServer(db, sqlite, new Map(), worker);
+  const publishWorker = new PublishWorker(db, sqlite);
+  publishWorker.start();
+
+  const server = new ReviewDashboardServer(db, sqlite, new Map(), worker, undefined, publishWorker);
   const requestedPort = Number(process.env.PORT ?? 3000);
   const actualPort = await server.start(Number.isFinite(requestedPort) ? requestedPort : 3000);
 
@@ -75,6 +79,7 @@ async function main(): Promise<void> {
 
   const shutdown = async () => {
     worker.stop();
+    publishWorker.stop();
     await server.stop();
     sqlite.close();
     process.exit(0);
