@@ -10,11 +10,17 @@ import {
 import {
   CharacterProfile,
   DEFAULT_DYNAMIC_CHARACTER_PROFILE,
+  SemanticVisualPlan,
+  SemanticVisualPlanSchema,
   Storyboard,
   StoryboardScene,
   StoryboardSchema
 } from '../domain/storyboard-schemas.js';
 import { LlmProvider, ProviderError, RetryPolicy } from '../ports/providers.js';
+import {
+  buildVgnSemanticVisualPrompt,
+  VGN_SEMANTIC_VISUAL_PROMPT_VERSION,
+} from '../prompts/vgn-semantic-visual-prompt.js';
 import { buildVgnStoryboardPrompt, VGN_STORYBOARD_PROMPT_VERSION } from '../prompts/vgn-storyboard-prompt.js';
 
 export class StoryboardService {
@@ -57,13 +63,13 @@ export class StoryboardService {
 
     const script: ScriptContent = ScriptContentSchema.parse(JSON.parse(sv.contentJson));
     const character = options.characterProfile ?? DEFAULT_DYNAMIC_CHARACTER_PROFILE;
-    const prompt = buildVgnStoryboardPrompt({ script, character });
     const inputHash = createHash('sha256')
       .update(
         JSON.stringify({
           scriptHash: sv.inputHash ?? sv.contentJson,
           characterId: character.id,
           characterReferenceChecksum: options.characterReferenceChecksum ?? 'unhashed-ref',
+          semanticPromptVersion: VGN_SEMANTIC_VISUAL_PROMPT_VERSION,
           promptVersion: VGN_STORYBOARD_PROMPT_VERSION,
           provider: this.llmProvider.name,
           modelVersion: options.modelVersion ?? 'default'
@@ -99,6 +105,29 @@ export class StoryboardService {
     }
 
     const policy: RetryPolicy = options.retryPolicy ?? { maxRetries: 2, timeoutMs: 15000, backoffMs: 100 };
+
+    // Step 2: Semantic Visual Storytelling Analysis (meaning, emotion, visual metaphor)
+    let semanticPlan: SemanticVisualPlan | undefined;
+    if (this.llmProvider.name !== 'mock-test-llm') {
+      try {
+        const semanticPrompt = buildVgnSemanticVisualPrompt({ script });
+        const rawSemantic = await this.llmProvider.generateStructured({
+          prompt: semanticPrompt,
+          schemaName: 'SemanticVisualPlanSchema',
+          policy,
+        });
+        const parsedSemantic = SemanticVisualPlanSchema.safeParse(rawSemantic);
+        if (parsedSemantic.success) {
+          semanticPlan = parsedSemantic.data;
+        }
+      } catch {
+        // Non-fatal: if semantic pre-pass fails transiently, Visual Scene Planner still has semantic instructions
+        semanticPlan = undefined;
+      }
+    }
+
+    // Step 3: Visual Scene Planner
+    const prompt = buildVgnStoryboardPrompt({ script, character, semanticPlan });
     let rawResult: unknown;
     let lastErr: unknown;
     for (let attempt = 0; attempt <= policy.maxRetries; attempt++) {

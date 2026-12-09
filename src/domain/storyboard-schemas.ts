@@ -53,6 +53,27 @@ export const OFFICIAL_CONCEPT_A_PROFILE: CharacterProfile = {
     '2D pure black-and-white minimalist round-head stickman, single black ink line body, mitten hands, flat semi-circle feet, dark charcoal background with subtle warm amber lighting'
 };
 
+export const SceneSemanticAnalysisSchema = z.object({
+  coreMeaning: z.string().trim().min(3),
+  emotionalTone: z.string().trim().min(2),
+  visualMetaphor: z.string().trim().optional(),
+});
+export type SceneSemanticAnalysis = z.infer<typeof SceneSemanticAnalysisSchema>;
+
+export const SemanticVisualSegmentPlanSchema = z.object({
+  segmentIndex: z.number().int().nonnegative(),
+  coreMeaning: z.string().trim().min(3),
+  emotionalTone: z.string().trim().min(2),
+  visualMetaphor: z.string().trim().min(2),
+  suggestedShotFocus: z.enum(['character_action', 'symbolic_object', 'environment_mood']).default('character_action'),
+});
+export type SemanticVisualSegmentPlan = z.infer<typeof SemanticVisualSegmentPlanSchema>;
+
+export const SemanticVisualPlanSchema = z.object({
+  segments: z.array(SemanticVisualSegmentPlanSchema).min(1),
+});
+export type SemanticVisualPlan = z.infer<typeof SemanticVisualPlanSchema>;
+
 export const StoryboardSceneSchema = z.object({
   sceneIndex: z.number().int().nonnegative(),
   title: z.string().trim().min(1),
@@ -60,6 +81,7 @@ export const StoryboardSceneSchema = z.object({
   dialogueText: z.string().trim().min(1),
   sourceSegmentIndexes: z.array(z.number().int().nonnegative()).min(1),
   estimatedDurationSeconds: z.number().finite().positive(),
+  semanticAnalysis: SceneSemanticAnalysisSchema.optional(),
   visualDescription: z.string().trim().min(5),
   characterAction: AnimationActionIdSchema,
   characterExpression: z.string().trim().min(1),

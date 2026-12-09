@@ -1,15 +1,24 @@
 import { ScriptContent } from '../domain/script-schemas.js';
-import { CharacterProfile } from '../domain/storyboard-schemas.js';
+import { CharacterProfile, SemanticVisualPlan } from '../domain/storyboard-schemas.js';
 
-export const VGN_STORYBOARD_PROMPT_VERSION = 'vgn-storyboard-v2.1';
+export const VGN_STORYBOARD_PROMPT_VERSION = 'vgn-storyboard-v2.3';
 
 export function buildVgnStoryboardPrompt(input: {
   script: ScriptContent;
   character?: CharacterProfile;
+  semanticPlan?: SemanticVisualPlan;
 }): string {
-  const { script } = input;
+  const { script, semanticPlan } = input;
+  const semanticByIndex = new Map(
+    (semanticPlan?.segments ?? []).map((seg) => [seg.segmentIndex, seg]),
+  );
   const segmentsText = script.segments
-    .map((s) => `[${s.segmentIndex}] (${s.purpose}, ${s.estimatedDurationSeconds}s): ${s.text}`)
+    .map((s) => {
+      const sem = semanticByIndex.get(s.segmentIndex);
+      const base = `[${s.segmentIndex}] (${s.purpose}, ${s.estimatedDurationSeconds}s): ${s.text}`;
+      if (!sem) return base;
+      return `${base}\n   -> Semantic Analysis: coreMeaning="${sem.coreMeaning}" | emotionalTone="${sem.emotionalTone}" | visualMetaphor="${sem.visualMetaphor}" | shotFocus="${sem.suggestedShotFocus}"`;
+    })
     .join('\n');
 
   return [
@@ -24,9 +33,10 @@ export function buildVgnStoryboardPrompt(input: {
     `3. Lập kế hoạch phân cảnh ĐỘNG theo diễn biến hình ảnh (KHÔNG ép 1 segment thoại = 1 cảnh):`,
     `   - Nếu 1 đoạn thoại dài (> 6 giây) hoặc chứa 2–3 hành động/chuyển biến cảm xúc/chi tiết đắt giá, HÃY TÁCH THÀNH 2–3 CẢNH (visual beats) liên tiếp cùng trỏ về "sourceSegmentIndexes": [i] (chia nhỏ estimatedDurationSeconds hợp lý) và đổi góc máy để tạo NHIỀU ẢNH minh họa sống động hơn (thường 6–12 cảnh cho video 25–40s).`,
     `   - Ngược lại, nếu 2 câu rất ngắn cùng 1 hành động/bối cảnh liên tục, có thể gộp "sourceSegmentIndexes": [i, i+1].`,
-    `   - KHÔNG minh họa chung chung theo từ khóa (như "buồn", "gia đình", "làm việc"). Hãy mô tả chính xác hành động, tình huống, đồ vật/đạo cụ, bối cảnh xung quanh, biểu cảm, góc máy và ánh sáng mà lời thoại đang kể.`,
-    `   - Đa dạng góc máy & bố cục giữa các cảnh liên tiếp (wide establishing, medium shot, over-the-shoulder, close-up hands/phone/object, side profile...), tránh lặp lại 2 cảnh gần giống nhau.`,
-    `   - Giữ chủ thể quan trọng ở vùng giữa khung hình (an toàn cho 9:16, không bị Hook Title ở trên hoặc Subtitle ở dưới che khuất).`,
+    `   - KHÔNG minh họa lời thoại máy móc hoặc chung chung theo từ khóa (như "buồn", "đứng giữa đám đông"). Hãy phân tích Core Meaning + Emotional State của cảnh để chọn hành động cụ thể, đạo cụ đắt giá, hoặc Visual Metaphor giàu sức gợi (ví dụ: hình phản chiếu mờ nhòe trong gương, chiếc ghế trống, mâm cơm nguội) khi ẩn dụ giúp kể chuyện sâu hơn.`,
+    `   - Chủ động chọn góc máy & bố cục theo ý nghĩa cảnh: wide shot (cô độc/không gian), medium shot (hành động), close-up (cảm xúc/chi tiết bàn tay/đồ vật), symbolic composition (ẩn dụ); tránh lặp lại 2 cảnh gần giống nhau.`,
+    `   - Duy trì tính liên tục (Continuity): giữ nguyên nhân vật, trang phục, ánh sáng và các vật thể quan trọng xuyên suốt các cảnh liên quan.`,
+    `   - Giữ chủ thể quan trọng ở vùng giữa khung hình với khoảng trống an toàn trên đỉnh đầu (generous headroom, không cắt đầu nhân vật).`,
     `   - Nếu một đoạn thoại được truyền tải tốt hơn bằng bối cảnh, đồ vật hoặc hình ảnh ẩn dụ (không cần nhân vật), đặt "characterIds": [] và "requiresCharacter": false.`,
     `   - Viết visualDescription, backgroundDescription, lightingDescription, cameraDirection, characterExpression bằng tiếng Anh cụ thể, rõ ràng, trong sáng (family-friendly), tuyệt đối không có chữ/watermark trong ảnh.`,
     `   - characterAction chọn từ: idle_breathing, walking, sitting, thinking, disappointed, pointing (chỉ dùng làm metadata chuyển động nhẹ).`,
@@ -64,6 +74,11 @@ export function buildVgnStoryboardPrompt(input: {
     `      "dialogueText": "nguyên văn text của segment tương ứng",`,
     `      "sourceSegmentIndexes": [0],`,
     `      "estimatedDurationSeconds": 5,`,
+    `      "semanticAnalysis": {`,
+    `        "coreMeaning": "core meaning/subtext of this scene in English",`,
+    `        "emotionalTone": "emotional atmosphere in English",`,
+    `        "visualMetaphor": "concrete visual metaphor or symbolic action in English"`,
+    `      },`,
     `      "characterIds": ["char_main"],`,
     `      "requiresCharacter": true,`,
     `      "visualDescription": "Concrete English description of exact subject, action, props, body language, and composition matching the narration",`,
