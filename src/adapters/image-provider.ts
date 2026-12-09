@@ -42,7 +42,7 @@ async function normalizeTo16x9IfNeeded(filePath: string): Promise<{ width: numbe
         '-i',
         filePath,
         '-vf',
-        'scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720',
+        'scale=1280:720:force_original_aspect_ratio=increase,crop=1280:720:(iw-ow)/2:(ih-oh)*0.12',
         tmpOut,
       ],
       { stdio: ['ignore', 'ignore', 'pipe'] },
@@ -58,6 +58,25 @@ async function normalizeTo16x9IfNeeded(filePath: string): Promise<{ width: numbe
     // ignore cleanup error
   }
   return await probeImageDimensions(filePath);
+}
+
+const MAX_CLOUDFLARE_PROMPT_CHARS = 2048;
+
+export function clampCloudflarePrompt(prompt: string, maxChars = MAX_CLOUDFLARE_PROMPT_CHARS): string {
+  const normalized = prompt.replace(/\s+/g, ' ').trim();
+  if (normalized.length <= maxChars) return normalized;
+
+  const tailRule = ' No text, no subtitles, no watermark, 16:9 widescreen.';
+  const budget = maxChars - tailRule.length;
+  if (budget <= 100) {
+    return normalized.slice(0, maxChars).trim();
+  }
+  let head = normalized.slice(0, budget);
+  const lastBreak = Math.max(head.lastIndexOf('. '), head.lastIndexOf('; '), head.lastIndexOf(' '));
+  if (lastBreak > budget * 0.6) {
+    head = head.slice(0, lastBreak);
+  }
+  return `${head.trim()}${tailRule}`.slice(0, maxChars).trim();
 }
 
 export class CloudflareWorkersAiImageAdapter implements ImageGenerationProvider {
@@ -99,7 +118,7 @@ export class CloudflareWorkersAiImageAdapter implements ImageGenerationProvider 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-    const callCloudflare = async (promptText: string) =>
+    const callCloudflare = async (promptText: string, includeDimensions = true) =>
       fetch(
         `https://api.cloudflare.com/client/v4/accounts/${encodeURIComponent(accountId)}/ai/run/${model}`,
         {
@@ -109,20 +128,23 @@ export class CloudflareWorkersAiImageAdapter implements ImageGenerationProvider 
             Authorization: `Bearer ${apiToken}`,
           },
           body: JSON.stringify({
-            prompt: promptText,
+            prompt: clampCloudflarePrompt(promptText),
+            ...(includeDimensions ? { width: 1024, height: 576 } : {}),
           }),
           signal: controller.signal,
         },
       );
 
     try {
-      let res = await callCloudflare(input.prompt);
+      let res = await callCloudflare(input.prompt, true);
 
       if (res.status === 400) {
         const errBody = await res.text().catch(() => '');
-        if (errBody.includes('8007') || /nsfw/i.test(errBody)) {
+        if (/width|height/i.test(errBody)) {
+          res = await callCloudflare(input.prompt, false);
+        } else if (errBody.includes('8007') || /nsfw/i.test(errBody)) {
           const safePrompt = `Warm 2D editorial storybook illustration, calm everyday life scene, soft lighting, clean composition, family friendly, no text, no watermark`;
-          res = await callCloudflare(safePrompt);
+          res = await callCloudflare(safePrompt, true);
         } else {
           throw new ProviderError(
             'FATAL_PROVIDER_ERROR',

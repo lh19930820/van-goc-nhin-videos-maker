@@ -51,7 +51,7 @@ export class FasterWhisperAlignmentAdapter implements SpeechAlignmentProvider {
     const modelSize = this.options.modelSize ?? 'small';
     const scriptPath =
       this.options.scriptPath ?? resolve(process.cwd(), 'scripts', 'align_vi_whisper.py');
-    const timeoutMs = this.options.timeoutMs ?? 90000;
+    const timeoutMs = this.options.timeoutMs ?? 180000;
 
     if (!existsSync(scriptPath)) {
       throw new ProviderError('FATAL_PROVIDER_ERROR', this.name, `Whisper script missing: ${scriptPath}`);

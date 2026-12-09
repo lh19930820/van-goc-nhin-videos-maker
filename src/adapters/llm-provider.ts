@@ -29,9 +29,9 @@ export class OpenAiCompatibleLlmAdapter implements LlmProvider {
       );
     }
 
-    const timeoutMs = input.policy?.timeoutMs ?? 20000;
-    const maxRetries = input.policy?.maxRetries ?? 3;
-    const baseBackoffMs = input.policy?.backoffMs ?? 800;
+    const timeoutMs = input.policy?.timeoutMs ?? 30000;
+    const maxRetries = input.policy?.maxRetries ?? 5;
+    const baseBackoffMs = input.policy?.backoffMs ?? 1500;
 
     let lastErr: unknown;
     for (let attempt = 0; attempt <= maxRetries; attempt++) {
@@ -60,7 +60,12 @@ export class OpenAiCompatibleLlmAdapter implements LlmProvider {
           throw new ProviderError('AUTH_OR_CONFIG_ERROR', this.name, `LLM auth failed (${res.status})`);
         }
         if (res.status >= 500) {
-          throw new ProviderError('RETRYABLE_TRANSIENT', this.name, `LLM server error (${res.status})`);
+          const errBody = await res.text().catch(() => '');
+          throw new ProviderError(
+            'RETRYABLE_TRANSIENT',
+            this.name,
+            `LLM server error (${res.status})${errBody ? `: ${errBody.slice(0, 180)}` : ''}`
+          );
         }
         if (!res.ok) {
           throw new ProviderError('FATAL_PROVIDER_ERROR', this.name, `LLM HTTP error (${res.status})`);
@@ -109,7 +114,8 @@ export class OpenAiCompatibleLlmAdapter implements LlmProvider {
         if (!retryable || attempt === maxRetries) {
           throw lastErr;
         }
-        await new Promise((r) => setTimeout(r, baseBackoffMs * Math.pow(2, attempt)));
+        const delayMs = Math.min(12000, baseBackoffMs * Math.pow(2, attempt)) + Math.floor(Math.random() * 300);
+        await new Promise((r) => setTimeout(r, delayMs));
       } finally {
         clearTimeout(timer);
       }

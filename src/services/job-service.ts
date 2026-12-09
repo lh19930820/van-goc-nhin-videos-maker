@@ -359,6 +359,9 @@ export class JobService {
     try {
       const job = this.db.select().from(reelJobs).where(eq(reelJobs.id, jobId)).get();
       if (!job) throw new Error(`Job not found: ${jobId}`);
+      if (job.status !== 'FAILED') {
+        throw new Error(`Invalid job transition: ${job.status} -> PENDING (only FAILED jobs can be retried)`);
+      }
       assertJobTransition(job.status as JobStatus, 'PENDING');
 
       this.db

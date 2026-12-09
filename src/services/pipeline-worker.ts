@@ -150,6 +150,9 @@ export class PipelineWorker {
     let processed = 0;
 
     try {
+      const staleBefore = new Date(Date.now() - 90_000).toISOString();
+      this.jobSvc.recoverStaleLocks(staleBefore);
+
       while (true) {
         const claimed = this.jobSvc.claimNextJob(this.workerId);
         if (!claimed) break;
@@ -157,6 +160,14 @@ export class PipelineWorker {
         processed += 1;
         const snap = this.jobSvc.getTopicSnapshot(claimed.id);
         const jobOutputDir = join(this.outputBaseDir, claimed.id);
+
+        const hbTimer = setInterval(() => {
+          try {
+            this.jobSvc.heartbeatJob(claimed.id, this.workerId, claimed.leaseGeneration);
+          } catch {
+            // ignore transient heartbeat failure
+          }
+        }, 15000);
 
         try {
           await this.pipelineSvc.runJob({
@@ -213,6 +224,8 @@ export class PipelineWorker {
               // Ignore if job transitioned concurrently
             }
           }
+        } finally {
+          clearInterval(hbTimer);
         }
       }
     } finally {
