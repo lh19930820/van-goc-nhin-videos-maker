@@ -48,8 +48,12 @@ function clampToWordRange(text: string, minWords: number, maxWords: number, fall
   return combined.join(' ');
 }
 
+function normalizeHookText(text: string): string {
+  return text.normalize('NFC').replace(/\s+/g, ' ').trim();
+}
+
 function extractTopicPhrase(topic: string): string {
-  return truncateToMaxChars(topic, 28);
+  return normalizeHookText(topic);
 }
 
 function extractShortHookClause(script: ScriptContent): string {
@@ -76,12 +80,11 @@ export class HookTitleService {
   generateCandidates(input: GenerateHookTitlesInput): HookTitleGenerationResult {
     const script = ScriptContentSchema.parse(input.script);
     const displayDuration = Math.min(1.5, Math.max(0.8, input.displayDurationS ?? 1.2));
-    const topicSource = script.topic.length > 35 ? script.title : script.topic;
-    const topicPhrase = extractTopicPhrase(topicSource);
-    const cleanTitle = truncateToMaxChars(script.title, 44);
+    const topicPhrase = extractTopicPhrase(script.topic);
+    const cleanTitle = truncateToMaxChars(script.title, 120);
     const shortHook = extractShortHookClause(script);
     const turningClause = extractTurningClause(script);
-    const coreClause = truncateToMaxChars(script.coreMessage.split(/[.!?]/)[0] ?? script.coreMessage, 44);
+    const coreClause = truncateToMaxChars(script.coreMessage.split(/[.!?]/)[0] ?? script.coreMessage, 90);
 
     const rawSpecs: Array<{
       style: HookTitleStyle;
@@ -91,9 +94,9 @@ export class HookTitleService {
     }> = [
       {
         style: 'CURIOSITY',
-        rawText: script.topic.length > 35 ? cleanTitle : `Vì sao ít ai nhận ra về ${topicPhrase}?`,
+        rawText: cleanTitle.length >= 3 ? cleanTitle : `Góc nhìn khác về ${topicPhrase}`,
         preset: 'fade_in_subtle',
-        reasoning: `Tạo khoảng trống tò mò trực tiếp từ chủ đề "${script.topic}".`,
+        reasoning: `Sử dụng Hook Title đã duyệt từ kịch bản "${script.title}" (không cắt cụt chữ).`,
       },
       {
         style: 'SHOCK',
@@ -122,9 +125,9 @@ export class HookTitleService {
     ];
 
     const candidates: HookTitle[] = rawSpecs.map((spec) => {
-      const clampedText = truncateToMaxChars(spec.rawText, 48);
-      const lines = wrapVietnameseLines(clampedText, 19, 2);
-      const lineCount: 1 | 2 = lines.length >= 2 ? 2 : 1;
+      const clampedText = truncateToMaxChars(spec.rawText, 120);
+      const lines = wrapVietnameseLines(clampedText, 22, 3);
+      const lineCount: 1 | 2 | 3 = lines.length >= 3 ? 3 : lines.length === 2 ? 2 : 1;
       return {
         text: clampedText,
         style: spec.style,
@@ -230,16 +233,16 @@ export class HookTitleService {
         raw.coverHookText.trim() !== raw.inVideoHookText.trim()
       ) {
         const style: HookTitleStyle = raw.style ?? input.preferredStyle ?? 'CURIOSITY';
-        const coverText = truncateToMaxChars(raw.coverHookText, 48);
-        const videoText = truncateToMaxChars(raw.inVideoHookText, 48);
-        const coverLines = wrapVietnameseLines(coverText, 19, 2);
-        const videoLines = wrapVietnameseLines(videoText, 19, 2);
+        const coverText = truncateToMaxChars(raw.coverHookText, 120);
+        const videoText = truncateToMaxChars(raw.inVideoHookText, 120);
+        const coverLines = wrapVietnameseLines(coverText, 22, 3);
+        const videoLines = wrapVietnameseLines(videoText, 22, 3);
 
         const coverHookTitle = HookTitleSchema.parse({
           text: coverText,
           style,
           displayDuration,
-          lineCount: coverLines.length >= 2 ? 2 : 1,
+          lineCount: coverLines.length >= 3 ? 3 : coverLines.length === 2 ? 2 : 1,
           position: { x: 540, y: 420 },
           animationPreset: 'static',
           reasoning: raw.reasoning ?? `Cover hook động cho chủ đề "${script.topic}".`,
@@ -250,7 +253,7 @@ export class HookTitleService {
           text: videoText,
           style,
           displayDuration,
-          lineCount: videoLines.length >= 2 ? 2 : 1,
+          lineCount: videoLines.length >= 3 ? 3 : videoLines.length === 2 ? 2 : 1,
           position: { x: 540, y: 450 },
           animationPreset: 'fade_in_subtle',
           reasoning: raw.reasoning ?? `In-video hook động cho chủ đề "${script.topic}".`,

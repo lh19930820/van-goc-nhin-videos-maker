@@ -7,7 +7,7 @@ import { ImageQualityValidator } from '../domain/image-quality-validator.js';
 import { ImageTechnicalValidation, ImageVisualReviewStatus } from '../domain/image-schemas.js';
 import {
   CharacterProfile,
-  OFFICIAL_CONCEPT_A_PROFILE,
+  DEFAULT_DYNAMIC_CHARACTER_PROFILE,
   Storyboard
 } from '../domain/storyboard-schemas.js';
 import { ImageGenerationProvider, ProviderError, RetryPolicy } from '../ports/providers.js';
@@ -64,8 +64,11 @@ export class ImageGenerationService {
       throw new Error(`ScriptVersion ${scriptVersionId} must be APPROVED before image generation`);
     }
 
-    const character = options.characterProfile ?? OFFICIAL_CONCEPT_A_PROFILE;
-    const referenceChecksum = computeFileSha256(character.referenceImagePath);
+    const character = options.characterProfile ?? DEFAULT_DYNAMIC_CHARACTER_PROFILE;
+    const referenceChecksum =
+      character.referenceImagePath && existsSync(character.referenceImagePath)
+        ? computeFileSha256(character.referenceImagePath)
+        : 'no-static-ref';
 
     const dbScenes = this.db
       .select()

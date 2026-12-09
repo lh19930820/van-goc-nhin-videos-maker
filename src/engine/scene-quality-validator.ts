@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs';
 import { ReelLayout, ReelLayoutSchema, VGN_REEL_LAYOUT_V1 } from '../config/reel-layout.js';
 import { APPROVED_ACTION_SPRITES } from '../domain/asset-coverage.js';
-import { OFFICIAL_CONCEPT_A_PROFILE, Storyboard } from '../domain/storyboard-schemas.js';
+import { Storyboard } from '../domain/storyboard-schemas.js';
 import { Timeline } from './timeline-builder.js';
 
 export interface SceneQualityIssue {
@@ -45,11 +45,11 @@ export class SceneQualityValidator {
       });
     }
 
-    if (storyboard.characterProfileId !== OFFICIAL_CONCEPT_A_PROFILE.id) {
+    if (!storyboard.characterProfileId.trim()) {
       issues.push({
         sceneIndex: null,
         code: 'CHARACTER_PROFILE_MISMATCH',
-        message: `Expected characterProfileId "${OFFICIAL_CONCEPT_A_PROFILE.id}", got "${storyboard.characterProfileId}"`,
+        message: 'Storyboard characterProfileId must not be empty',
       });
     }
 

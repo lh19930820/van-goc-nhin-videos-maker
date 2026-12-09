@@ -1,7 +1,7 @@
 import { ScriptContent } from '../domain/script-schemas.js';
 import { CharacterProfile } from '../domain/storyboard-schemas.js';
 
-export const VGN_STORYBOARD_PROMPT_VERSION = 'vgn-storyboard-v2.0';
+export const VGN_STORYBOARD_PROMPT_VERSION = 'vgn-storyboard-v2.1';
 
 export function buildVgnStoryboardPrompt(input: {
   script: ScriptContent;
@@ -21,9 +21,12 @@ export function buildVgnStoryboardPrompt(input: {
     `2. Phân tích kịch bản và định nghĩa đầy đủ Character Reference Profiles (characterProfiles) cho MỌI nhân vật chính và phụ xuất hiện trong câu chuyện:`,
     `   - Ghi rõ chi tiết bất biến xuyên suốt video: ageGender, facialFeatures, hairstyle (kiểu tóc + màu tóc), clothing (trang phục + màu sắc + phụ kiện cụ thể), bodyProportions, distinctiveFeatures, renderingStyle.`,
     `   - Mọi cảnh có nhân vật đó xuất hiện lại phải giữ NGUYÊN khuôn mặt, kiểu tóc, trang phục và tỷ lệ cơ thể; chỉ thay đổi biểu cảm, tư thế, hành động và góc máy.`,
-    `3. Thiết kế từng cảnh (scenes) dựa trực tiếp trên LỜI THOẠI THỰC TẾ của từng đoạn (giữ nguyên 100% lời thoại và dấu tiếng Việt, không thêm/bớt/đảo thứ tự):`,
+    `3. Lập kế hoạch phân cảnh ĐỘNG theo diễn biến hình ảnh (KHÔNG ép 1 segment thoại = 1 cảnh):`,
+    `   - Nếu 1 đoạn thoại dài (> 6 giây) hoặc chứa 2–3 hành động/chuyển biến cảm xúc/chi tiết đắt giá, HÃY TÁCH THÀNH 2–3 CẢNH (visual beats) liên tiếp cùng trỏ về "sourceSegmentIndexes": [i] (chia nhỏ estimatedDurationSeconds hợp lý) và đổi góc máy để tạo NHIỀU ẢNH minh họa sống động hơn (thường 6–12 cảnh cho video 25–40s).`,
+    `   - Ngược lại, nếu 2 câu rất ngắn cùng 1 hành động/bối cảnh liên tục, có thể gộp "sourceSegmentIndexes": [i, i+1].`,
     `   - KHÔNG minh họa chung chung theo từ khóa (như "buồn", "gia đình", "làm việc"). Hãy mô tả chính xác hành động, tình huống, đồ vật/đạo cụ, bối cảnh xung quanh, biểu cảm, góc máy và ánh sáng mà lời thoại đang kể.`,
     `   - Đa dạng góc máy & bố cục giữa các cảnh liên tiếp (wide establishing, medium shot, over-the-shoulder, close-up hands/phone/object, side profile...), tránh lặp lại 2 cảnh gần giống nhau.`,
+    `   - Giữ chủ thể quan trọng ở vùng giữa khung hình (an toàn cho 9:16, không bị Hook Title ở trên hoặc Subtitle ở dưới che khuất).`,
     `   - Nếu một đoạn thoại được truyền tải tốt hơn bằng bối cảnh, đồ vật hoặc hình ảnh ẩn dụ (không cần nhân vật), đặt "characterIds": [] và "requiresCharacter": false.`,
     `   - Viết visualDescription, backgroundDescription, lightingDescription, cameraDirection, characterExpression bằng tiếng Anh cụ thể, rõ ràng, trong sáng (family-friendly), tuyệt đối không có chữ/watermark trong ảnh.`,
     `   - characterAction chọn từ: idle_breathing, walking, sitting, thinking, disappointed, pointing (chỉ dùng làm metadata chuyển động nhẹ).`,
@@ -51,7 +54,7 @@ export function buildVgnStoryboardPrompt(input: {
     `      "renderingStyle": "same as video visualStyle"`,
     `    }`,
     `  ],`,
-    `  "totalScenes": ${script.segments.length},`,
+    `  "totalScenes": ${Math.max(script.segments.length, 6)},`,
     `  "estimatedDurationSeconds": ${script.estimatedDurationSeconds},`,
     `  "scenes": [`,
     `    {`,

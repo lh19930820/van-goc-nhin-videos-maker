@@ -37,6 +37,14 @@ export const CharacterProfileSchema = z.object({
 });
 export type CharacterProfile = z.infer<typeof CharacterProfileSchema>;
 
+export const DEFAULT_DYNAMIC_CHARACTER_PROFILE: CharacterProfile = {
+  id: 'dynamic-story-cast',
+  name: 'Dynamic Story Cast',
+  referenceImagePath: '',
+  styleSummary:
+    'Content-driven character design and cohesive visual style determined by the approved Vietnamese script',
+};
+
 export const OFFICIAL_CONCEPT_A_PROFILE: CharacterProfile = {
   id: 'concept-a-official-v1',
   name: 'Stickman Concept A',

@@ -239,4 +239,16 @@ describe('Phase 7B.2 — Storyboard Generation & Scene Records', () => {
       }
     }
   });
+
+  it('5. Normalizes non-positive scene estimatedDurationSeconds or storyboardVersion from LLM output', async () => {
+    const sbWithZero = makeStoryboard(jobId, approvedScriptId);
+    sbWithZero.storyboardVersion = 0;
+    sbWithZero.estimatedDurationSeconds = 0;
+    sbWithZero.scenes[0]!.estimatedDurationSeconds = 0;
+    const sbService = new StoryboardService(ctx.db, ctx.sqlite, new MockTestLlmProvider(() => sbWithZero));
+    const res = await sbService.generateStoryboard(jobId, approvedScriptId);
+    expect(res.storyboard.storyboardVersion).toBe(1);
+    expect(res.storyboard.scenes[0]!.estimatedDurationSeconds).toBe(2);
+    expect(res.storyboard.estimatedDurationSeconds).toBeGreaterThan(0);
+  });
 });

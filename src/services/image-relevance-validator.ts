@@ -6,7 +6,9 @@ export interface SceneVisualEvaluation {
   matchesNarration: boolean;
   actionClear: boolean;
   characterConsistent: boolean;
+  naturalIntegration: boolean;
   notRepetitive: boolean;
+  headNotCropped?: boolean;
   passed: boolean;
   reason: string;
   suggestedPromptFix?: string;
@@ -92,19 +94,23 @@ export class ImageRelevanceValidator {
       `Evaluate each scene for:`,
       `1. matchesNarration: Does the image depict what the narration actually describes (not a generic unrelated image)?`,
       `2. actionClear: Is the depicted action, setting, and relevant props understandable?`,
-      `3. characterConsistent: Do recurring characters keep consistent face/hair/clothing/proportions/style across scenes (if characterIds is empty, set true)?`,
-      `4. notRepetitive: Is this scene visually distinct from neighboring scenes?`,
+      `3. characterConsistent: Do recurring characters keep consistent face/hair/clothing/proportions/style across scenes (if characterIds is empty, set true)? Also verify NO unprompted stickman mascot appears.`,
+      `4. naturalIntegration: Are characters naturally integrated into the environment with matching lighting, cast/contact shadows, grounded feet/hands, coherent scale & perspective, and unified style (no pasted sticker/cutout edges)?`,
+      `5. notRepetitive: Is this scene visually distinct from neighboring scenes?`,
+      `6. headNotCropped: Verify NO character head, eyes, or forehead is cut off at the top edge of the frame (unless an explicit close-up on hands/objects without face). If a character's head is cropped, set passed=false and suggestedPromptFix="zoom out to medium-wide shot with full head and generous headroom above".`,
       ``,
       `Return ONLY valid JSON:`,
       `{`,
-      `  "overallCoherenceNotes": "short summary of story continuity and character consistency",`,
+      `  "overallCoherenceNotes": "short summary of story continuity, natural integration, and character consistency",`,
       `  "sceneEvaluations": [`,
       `    {`,
       `      "sceneIndex": 0,`,
       `      "matchesNarration": true,`,
       `      "actionClear": true,`,
       `      "characterConsistent": true,`,
+      `      "naturalIntegration": true,`,
       `      "notRepetitive": true,`,
+      `      "headNotCropped": true,`,
       `      "passed": true,`,
       `      "reason": "brief explanation",`,
       `      "suggestedPromptFix": "optional concrete fix if passed is false"`,

@@ -81,7 +81,14 @@ export interface SpeechAlignmentProvider {
   align(input: {
     audioPath: string;
     expectedText: string;
-  }): Promise<Array<{ startMs: number; endMs: number; text: string }>>;
+  }): Promise<
+    Array<{
+      startMs: number;
+      endMs: number;
+      text: string;
+      words?: Array<{ word: string; startMs: number; endMs: number; confidence?: number }>;
+    }>
+  >;
 }
 
 export interface MusicLibraryProvider {

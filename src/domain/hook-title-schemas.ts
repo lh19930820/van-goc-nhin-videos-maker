@@ -29,10 +29,10 @@ export const HookTitlePositionSchema = z.object({
 export type HookTitlePosition = z.infer<typeof HookTitlePositionSchema>;
 
 export const HookTitleSchema = z.object({
-  text: z.string().trim().min(3).max(80),
+  text: z.string().trim().min(3).max(120),
   style: HookTitleStyleSchema,
   displayDuration: z.number().finite().min(0.8).max(1.5).default(1.2),
-  lineCount: z.union([z.literal(1), z.literal(2)]),
+  lineCount: z.union([z.literal(1), z.literal(2), z.literal(3)]),
   position: HookTitlePositionSchema,
   animationPreset: HookTitleAnimationPresetSchema,
   reasoning: z.string().trim().min(5),

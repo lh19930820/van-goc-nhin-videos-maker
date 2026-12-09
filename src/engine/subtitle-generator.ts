@@ -101,6 +101,67 @@ export function wrapVietnameseLines(
   return balanced;
 }
 
+export function splitVietnameseSemanticChunks(cleanText: string, maxCueChars: number): string[] {
+  const normalized = cleanText.normalize('NFC').replace(/\s+/g, ' ').trim();
+  if (!normalized) return [];
+  if (normalized.length <= maxCueChars) return [normalized];
+
+  // 1. Split by sentence-ending / clause punctuation first, keeping punctuation attached
+  const rawClauses = normalized
+    .split(/(?<=[.!?;,])\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+
+  // 2. Further split long clauses (> maxCueChars) at natural Vietnamese conjunctions
+  const conjunctionPattern = /\s+(?=(?:nhưng mà|nhưng|tuy nhiên|vì thế|cho nên|nên|bởi vì|vì|khi mà|khi|còn|rồi|hoặc|mà)\b)/i;
+  const subClauses: string[] = [];
+  for (const clause of rawClauses) {
+    if (clause.length <= maxCueChars) {
+      subClauses.push(clause);
+      continue;
+    }
+    const parts = clause
+      .split(conjunctionPattern)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    subClauses.push(...parts);
+  }
+
+  // 3. Pack sub-clauses greedily into cues <= maxCueChars; split overly long single clause by word
+  const chunks: string[] = [];
+  let current = '';
+  for (const part of subClauses) {
+    if (part.length > maxCueChars) {
+      if (current) {
+        chunks.push(current);
+        current = '';
+      }
+      let wordAcc = '';
+      for (const w of part.split(' ').filter(Boolean)) {
+        const next = wordAcc ? `${wordAcc} ${w}` : w;
+        if (next.length <= maxCueChars || !wordAcc) {
+          wordAcc = next;
+        } else {
+          chunks.push(wordAcc);
+          wordAcc = w;
+        }
+      }
+      if (wordAcc) current = wordAcc;
+      continue;
+    }
+
+    const combined = current ? `${current} ${part}` : part;
+    if (combined.length <= maxCueChars || !current) {
+      current = combined;
+    } else {
+      chunks.push(current);
+      current = part;
+    }
+  }
+  if (current) chunks.push(current);
+  return chunks;
+}
+
 export class SubtitleGenerator {
   /**
    * Builds validated subtitle cues strictly from SpeechAlignmentResult timestamps.
@@ -114,7 +175,7 @@ export class SubtitleGenerator {
     const maxCharsPerLine = options.maxCharsPerLine ?? 32;
     const maxLines = options.maxLines ?? 2;
     const maxOverlapToleranceS = options.maxOverlapToleranceS ?? 0.05;
-    const maxCueChars = Math.max(84, maxCharsPerLine * maxLines);
+    const maxCueChars = Math.max(64, maxCharsPerLine * maxLines);
 
     const cues: SubtitleCue[] = [];
     let prevEnd = 0;
@@ -139,11 +200,9 @@ export class SubtitleGenerator {
       const cleanText = seg.text.normalize('NFC').replace(/\s+/g, ' ').trim();
       const words = cleanText.split(' ').filter(Boolean);
 
-      const shouldSplit =
-        (parsed.segments.length === 1 && cleanText.length > maxCueChars) || cleanText.length > 100;
+      const shouldSplit = cleanText.length > maxCueChars;
 
-      // Split long segments (e.g. single-segment Whisper output) into short 1-2 line cues
-      // so subtitles never overflow horizontally off the 1080px canvas.
+      // Split long segments into semantic 1-2 line cues and align to word timestamps when available.
       if (!shouldSplit || words.length <= 4) {
         const lines = wrapVietnameseLines(cleanText, maxCharsPerLine, maxLines);
         cues.push({
@@ -154,38 +213,46 @@ export class SubtitleGenerator {
           lines,
         });
       } else {
-        const chunks: string[] = [];
-        let acc = '';
-        for (const w of words) {
-          const next = acc ? `${acc} ${w}` : w;
-          if (next.length <= maxCueChars || !acc) {
-            acc = next;
-          } else {
-            chunks.push(acc);
-            acc = w;
-          }
-        }
-        if (acc) chunks.push(acc);
+        const chunks = splitVietnameseSemanticChunks(cleanText, maxCueChars);
+        const alignedWords = seg.words;
+        const canUseWordTimes =
+          Array.isArray(alignedWords) && alignedWords.length >= words.length && alignedWords.length > 0;
 
         const totalWords = Math.max(1, words.length);
         const totalDur = segEnd - segStart;
         let cursor = segStart;
+        let wordOffset = 0;
+
         for (let cIdx = 0; cIdx < chunks.length; cIdx++) {
           const chunkText = chunks[cIdx]!;
-          const chunkWords = chunkText.split(' ').length;
-          const chunkEnd =
+          const chunkWordCount = Math.max(1, chunkText.split(' ').filter(Boolean).length);
+          let chunkStart = cursor;
+          let chunkEnd =
             cIdx === chunks.length - 1
               ? segEnd
-              : Number((cursor + totalDur * (chunkWords / totalWords)).toFixed(3));
+              : Number((cursor + totalDur * (chunkWordCount / totalWords)).toFixed(3));
+
+          if (canUseWordTimes && alignedWords) {
+            const firstW = alignedWords[Math.min(wordOffset, alignedWords.length - 1)]!;
+            const lastIdx = Math.min(wordOffset + chunkWordCount - 1, alignedWords.length - 1);
+            const lastW = alignedWords[lastIdx]!;
+            chunkStart = Math.max(cursor, Math.min(segEnd - 0.05, Number(firstW.startTime.toFixed(3))));
+            chunkEnd =
+              cIdx === chunks.length - 1
+                ? segEnd
+                : Math.max(chunkStart + 0.05, Math.min(segEnd, Number(lastW.endTime.toFixed(3))));
+          }
+
+          wordOffset += chunkWordCount;
           const lines = wrapVietnameseLines(chunkText, maxCharsPerLine, maxLines);
           cues.push({
             index: cues.length + 1,
-            startTime: Number(cursor.toFixed(3)),
-            endTime: Math.max(Number((cursor + 0.05).toFixed(3)), chunkEnd),
+            startTime: Number(chunkStart.toFixed(3)),
+            endTime: Math.max(Number((chunkStart + 0.05).toFixed(3)), chunkEnd),
             text: chunkText,
             lines,
           });
-          cursor = chunkEnd;
+          cursor = Math.max(cursor, chunkEnd);
         }
       }
     }
@@ -225,7 +292,7 @@ export class SubtitleGenerator {
       'Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding',
       `Style: Default,Segoe UI,${fontSize},&H00FFFFFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,4,2,2,${marginH},${marginH},${marginV},1`,
       `Style: Emphasis,Segoe UI,${fontSize + 6},&H0066CCFF,&H000000FF,&H00000000,&H80000000,-1,0,0,0,100,100,0,0,1,3,1,5,${marginH},${marginH},0,1`,
-      `Style: HookTitle,Segoe UI,88,&H00FFFFFF,&H000000FF,&H00008CFF,&HB0000000,-1,0,0,0,100,100,1.5,0,1,6,4,5,${marginH},${marginH},0,1`,
+      `Style: HookTitle,Segoe UI,66,&H00FFFFFF,&H000000FF,&H00008CFF,&HB0000000,-1,0,0,0,100,100,0.5,0,1,5,3,5,90,90,0,1`,
       '',
       '[Events]',
       'Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text',
@@ -267,7 +334,7 @@ export class SubtitleGenerator {
         ? Math.max(options.totalDurationS ?? lastCueEnd, lastCueEnd, hookTitle.displayDuration)
         : hookTitle.displayDuration;
       const end = formatAssTimestamp(hookEndS);
-      const lines = wrapVietnameseLines(hookTitle.text, 19, 2);
+      const lines = wrapVietnameseLines(hookTitle.text, 22, 3);
       const text = lines.join('\\N');
       const { x, y } = hookTitle.position;
       let tag = `\\pos(${x},${y})`;

@@ -9,7 +9,7 @@ import {
 } from '../domain/storyboard-quality-validator.js';
 import {
   CharacterProfile,
-  OFFICIAL_CONCEPT_A_PROFILE,
+  DEFAULT_DYNAMIC_CHARACTER_PROFILE,
   Storyboard,
   StoryboardScene,
   StoryboardSchema
@@ -56,7 +56,7 @@ export class StoryboardService {
     }
 
     const script: ScriptContent = ScriptContentSchema.parse(JSON.parse(sv.contentJson));
-    const character = options.characterProfile ?? OFFICIAL_CONCEPT_A_PROFILE;
+    const character = options.characterProfile ?? DEFAULT_DYNAMIC_CHARACTER_PROFILE;
     const prompt = buildVgnStoryboardPrompt({ script, character });
     const inputHash = createHash('sha256')
       .update(
@@ -137,24 +137,63 @@ export class StoryboardService {
       head_turn: 'idle_breathing',
       bowing: 'idle_breathing',
     };
-    const normalizedRaw =
+    const rawObj =
       rawResult && typeof rawResult === 'object' && !Array.isArray(rawResult)
-        ? {
-            jobId,
-            scriptVersionId,
-            ...(rawResult as Record<string, unknown>),
-            scenes: Array.isArray((rawResult as Record<string, unknown>)['scenes'])
-              ? ((rawResult as { scenes: Array<Record<string, unknown>> }).scenes).map((sc) => {
-                  const act = typeof sc?.['characterAction'] === 'string' ? sc['characterAction'] : '';
-                  const mode = sc?.['animationMode'];
-                  if ((mode === undefined || mode === '2D_RIG') && act && !supportedActions.has(act)) {
-                    return { ...sc, characterAction: actionFallback[act] ?? 'idle_breathing' };
-                  }
-                  return sc;
-                })
-              : (rawResult as Record<string, unknown>)['scenes'],
-          }
-        : rawResult;
+        ? (rawResult as Record<string, unknown>)
+        : null;
+    const normalizedScenes =
+      rawObj && Array.isArray(rawObj['scenes'])
+        ? (rawObj['scenes'] as Array<Record<string, unknown>>).map((sc) => {
+            const act = typeof sc?.['characterAction'] === 'string' ? sc['characterAction'] : '';
+            const mode = sc?.['animationMode'];
+            const nextAction =
+              (mode === undefined || mode === '2D_RIG') && act && !supportedActions.has(act)
+                ? (actionFallback[act] ?? 'idle_breathing')
+                : sc?.['characterAction'];
+            const rawDur = sc?.['estimatedDurationSeconds'];
+            const nextDur =
+              typeof rawDur === 'number' && Number.isFinite(rawDur) && rawDur > 0 ? rawDur : 2;
+            return {
+              ...sc,
+              ...(nextAction !== undefined ? { characterAction: nextAction } : {}),
+              estimatedDurationSeconds: nextDur,
+            };
+          })
+        : rawObj?.['scenes'];
+
+    const normalizedRaw = rawObj
+      ? {
+          jobId,
+          scriptVersionId,
+          ...rawObj,
+          storyboardVersion:
+            typeof rawObj['storyboardVersion'] === 'number' && rawObj['storyboardVersion'] > 0
+              ? Math.floor(rawObj['storyboardVersion'])
+              : 1,
+          scenes: normalizedScenes,
+          ...(Array.isArray(normalizedScenes)
+            ? {
+                totalScenes:
+                  typeof rawObj['totalScenes'] === 'number' && rawObj['totalScenes'] > 0
+                    ? rawObj['totalScenes']
+                    : normalizedScenes.length,
+                estimatedDurationSeconds:
+                  typeof rawObj['estimatedDurationSeconds'] === 'number' &&
+                  Number.isFinite(rawObj['estimatedDurationSeconds']) &&
+                  rawObj['estimatedDurationSeconds'] > 0
+                    ? rawObj['estimatedDurationSeconds']
+                    : normalizedScenes.reduce(
+                        (sum, s) =>
+                          sum +
+                          (typeof s?.['estimatedDurationSeconds'] === 'number'
+                            ? s['estimatedDurationSeconds']
+                            : 2),
+                        0,
+                      ),
+              }
+            : {}),
+        }
+      : rawResult;
     const parsed = StoryboardSchema.safeParse(normalizedRaw);
     if (!parsed.success) {
       throw new ProviderError(
@@ -242,7 +281,7 @@ export class StoryboardService {
       storyboardVersion: 1,
       jobId,
       scriptVersionId,
-      characterProfileId: OFFICIAL_CONCEPT_A_PROFILE.id,
+      characterProfileId: DEFAULT_DYNAMIC_CHARACTER_PROFILE.id,
       totalScenes: scenes.length,
       estimatedDurationSeconds: scenes.reduce((a, s) => a + s.estimatedDurationSeconds, 0),
       scenes

@@ -190,4 +190,21 @@ describe('Phase 7B.3 — Vietnamese TTS & Speech Alignment', () => {
       }).success
     ).toBe(false);
   });
+
+  it('5. NarrationService cleans up orphan unrecorded audio file on retry instead of refusing to overwrite', async () => {
+    const expectedPath = join(dir, `${approvedScriptId}_v2_${LOCKED_VGN_VOICE.voiceId}.mp3`);
+    writeFileSync(expectedPath, 'orphan-incomplete-bytes');
+
+    const mockTts = new MockTestTtsProvider((_c, input) => {
+      copyFileSync(REAL_SAMPLE_MP3, input.outputPath);
+      const checksum = createHash('sha256').update(readFileSync(input.outputPath)).digest('hex');
+      return { filePath: input.outputPath, durationSeconds: 16.01, checksum };
+    });
+    const narrationSvc = new NarrationService(ctx.db, ctx.sqlite, mockTts);
+
+    const res = await narrationSvc.generateNarration(jobId, approvedScriptId, { outputDir: dir });
+    expect(res.deduplicated).toBe(false);
+    expect(res.audioAsset.filePath).toBe(expectedPath);
+    expect(res.validation.durationSeconds).toBeGreaterThan(15);
+  });
 });

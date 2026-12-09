@@ -70,28 +70,54 @@ export class StoryboardQualityValidator {
     }
 
     const expectedSegments = script.segments.map((s) => s.segmentIndex);
-    if (mappedSegments.length !== expectedSegments.length) {
-      issues.push({
-        code: 'SEGMENT_MAPPING_COUNT_MISMATCH',
-        severity: 'VALIDATION_ERROR',
-        message: `Expected ${expectedSegments.length} mapped segments, got ${mappedSegments.length}.`
-      });
-    } else {
-      for (let i = 0; i < expectedSegments.length; i++) {
-        if (mappedSegments[i] !== expectedSegments[i]) {
-          issues.push({
-            code: 'SEGMENT_ORDER_OR_DUPLICATE_ERROR',
-            severity: 'VALIDATION_ERROR',
-            message: `Segment mapping mismatch at position ${i}: expected ${expectedSegments[i]}, got ${mappedSegments[i]}.`
-          });
-          break;
-        }
+    const expectedSet = new Set(expectedSegments);
+    const coveredSet = new Set<number>();
+    let orderValid = true;
+    for (let i = 0; i < mappedSegments.length; i++) {
+      const segIdx = mappedSegments[i]!;
+      if (!expectedSet.has(segIdx)) {
+        issues.push({
+          code: 'SEGMENT_ORDER_OR_DUPLICATE_ERROR',
+          severity: 'VALIDATION_ERROR',
+          message: `Storyboard references unknown segmentIndex ${segIdx}.`
+        });
+        orderValid = false;
+        break;
+      }
+      if (i > 0 && segIdx < mappedSegments[i - 1]!) {
+        issues.push({
+          code: 'SEGMENT_ORDER_OR_DUPLICATE_ERROR',
+          severity: 'VALIDATION_ERROR',
+          message: `Segment mapping out of order at position ${i}: ${segIdx} follows ${mappedSegments[i - 1]}.`
+        });
+        orderValid = false;
+        break;
+      }
+      coveredSet.add(segIdx);
+    }
+
+    if (orderValid) {
+      const missingSegments = expectedSegments.filter((idx) => !coveredSet.has(idx));
+      if (missingSegments.length > 0) {
+        issues.push({
+          code: 'SEGMENT_MAPPING_COUNT_MISMATCH',
+          severity: 'VALIDATION_ERROR',
+          message: `Missing mapped script segment(s): ${missingSegments.join(', ')}.`
+        });
       }
     }
 
     const expectedDialogue = normalizeText(script.segments.map((s) => s.text).join(' '));
     const actualDialogue = normalizeText(data.scenes.map((s) => s.dialogueText).join(' '));
-    if (actualDialogue !== expectedDialogue) {
+    const dedupedParts: string[] = [];
+    for (const s of data.scenes) {
+      const norm = normalizeText(s.dialogueText);
+      if (dedupedParts.length === 0 || dedupedParts[dedupedParts.length - 1] !== norm) {
+        dedupedParts.push(norm);
+      }
+    }
+    const dedupedDialogue = normalizeText(dedupedParts.join(' '));
+    if (actualDialogue !== expectedDialogue && dedupedDialogue !== expectedDialogue) {
       issues.push({
         code: 'DIALOGUE_MISMATCH',
         severity: 'VALIDATION_ERROR',

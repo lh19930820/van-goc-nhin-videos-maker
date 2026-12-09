@@ -14,6 +14,13 @@ import {
   PipelineStage,
   ProviderReadinessDescriptor,
 } from '../domain/pipeline-stages.js';
+import {
+  computeSpeechDrivenSceneTimings,
+  deriveMoodFromScript,
+  deriveVoiceProfileForStyle,
+  DynamicVoiceProfile,
+  resolveEditorialStyle,
+} from '../domain/production-context.js';
 import { ScriptContent, TopicInput, TopicInputSchema } from '../domain/script-schemas.js';
 import { Storyboard } from '../domain/storyboard-schemas.js';
 import { AlignmentQualityReport, AlignmentQualityValidator } from '../engine/alignment-quality-validator.js';
@@ -73,6 +80,8 @@ export interface PipelineCheckpoint {
   narrationAudioAssetId?: string;
   narrationPath?: string;
   narrationDurationS?: number;
+  voiceProfile?: DynamicVoiceProfile;
+  resolvedMood?: MusicMood;
   rawAlignment?: SpeechAlignmentResult;
   alignmentReport?: AlignmentQualityReport;
   assemblyResult?: AssembleVideoResult;
@@ -344,10 +353,15 @@ export class ProductionPipelineService {
 
     if (
       await runStage('NARRATION_GENERATION', async () => {
-        if (!cp.scriptVersionId) throw new Error('Missing scriptVersionId');
+        if (!cp.scriptVersionId || !cp.scriptContent) throw new Error('Missing scriptVersionId');
+        const style = resolveEditorialStyle(cp.scriptContent);
+        const voiceProfile = deriveVoiceProfileForStyle(style, input.voiceId);
+        cp.voiceProfile = voiceProfile;
+        cp.resolvedMood = deriveMoodFromScript(cp.scriptContent, input.mood);
         const narRes = await this.narrationSvc.generateNarration(input.jobId, cp.scriptVersionId, {
           outputDir: join(input.outputDir, 'audio'),
-          voiceId: input.voiceId,
+          voiceId: voiceProfile.voiceId,
+          rate: voiceProfile.rate,
         });
         cp.narrationAudioAssetId = narRes.audioAsset.id;
         cp.narrationPath = narRes.audioAsset.filePath;
@@ -363,18 +377,38 @@ export class ProductionPipelineService {
           throw new Error('Missing narration audio');
         }
         const expectedText = cp.scriptContent.segments.map((s) => s.text).join(' ');
-        let alignedSegments: Array<{ segmentIndex: number; text: string; startTime: number; endTime: number }>;
+        type AlignedSeg = {
+          segmentIndex: number;
+          text: string;
+          startTime: number;
+          endTime: number;
+          words?: Array<{ word: string; startTime: number; endTime: number; confidence?: number }>;
+        };
+        let alignedSegments: AlignedSeg[];
+        let hasWordTimestamps = false;
         try {
           const aligned = await this.providers.speechAlignment.align({
             audioPath: cp.narrationPath,
             expectedText,
           });
-          alignedSegments = aligned.map((seg, i) => ({
-            segmentIndex: i,
-            text: seg.text,
-            startTime: seg.startMs / 1000,
-            endTime: seg.endMs / 1000,
-          }));
+          alignedSegments = aligned.map((seg, i) => {
+            const words = seg.words
+              ?.filter((w) => w.word.trim().length > 0 && w.endMs > w.startMs)
+              .map((w) => ({
+                word: w.word.trim(),
+                startTime: w.startMs / 1000,
+                endTime: w.endMs / 1000,
+                ...(w.confidence !== undefined ? { confidence: w.confidence } : {}),
+              }));
+            if (words && words.length > 0) hasWordTimestamps = true;
+            return {
+              segmentIndex: i,
+              text: seg.text,
+              startTime: seg.startMs / 1000,
+              endTime: seg.endMs / 1000,
+              ...(words && words.length > 0 ? { words } : {}),
+            };
+          });
         } catch (err) {
           const msg = err instanceof Error ? err.message : String(err);
           if (!/0 speech segments|no speech/i.test(msg)) {
@@ -403,7 +437,7 @@ export class ProductionPipelineService {
           scriptVersionId: cp.scriptVersionId,
           alignmentProvider: this.providers.speechAlignment.name,
           modelVersion: 'v1',
-          alignmentLevel: 'SEGMENT_LEVEL',
+          alignmentLevel: hasWordTimestamps ? 'WORD_LEVEL' : 'SEGMENT_LEVEL',
           segments: alignedSegments,
         });
       })
@@ -477,6 +511,14 @@ export class ProductionPipelineService {
     if (
       await runStage('SCENE_ASSEMBLY', async () => {
         if (!cp.scriptVersionId || !cp.storyboard) throw new Error('Missing storyboard');
+        const sceneOverrides =
+          cp.alignmentReport?.correctedAlignment && cp.narrationDurationS
+            ? computeSpeechDrivenSceneTimings(
+                cp.storyboard,
+                cp.alignmentReport.correctedAlignment,
+                cp.narrationDurationS,
+              ).map((t) => ({ sceneIndex: t.sceneIndex, durationS: t.durationS }))
+            : undefined;
         const asm = await this.sceneAssemblySvc.assemble({
           jobId: input.jobId,
           scriptVersionId: cp.scriptVersionId,
@@ -486,6 +528,7 @@ export class ProductionPipelineService {
           workerId: input.workerId,
           leaseGeneration: input.leaseGeneration,
           preferSceneImages: true,
+          sceneOverrides,
         });
         const sq = this.sceneQualityValidator.validate(cp.storyboard, asm.timeline);
         if (!sq.valid) {
@@ -523,7 +566,7 @@ export class ProductionPipelineService {
           scriptVersionId: cp.scriptVersionId,
           storyboardVersionId: 'sb-v1',
           script: cp.scriptContent,
-          mood: input.mood,
+          mood: cp.resolvedMood ?? deriveMoodFromScript(cp.scriptContent, input.mood),
           sourceVideoPath: cp.assemblyResult.outputPath,
           timeline: cp.assemblyResult.timeline as Timeline,
           narrationPath: cp.narrationPath,
@@ -533,6 +576,7 @@ export class ProductionPipelineService {
           outputDir: join(input.outputDir, 'final'),
           hookTitle: cp.hookTitle,
           persistentHookTitle: true,
+          enableDucking: true,
           workerId: input.workerId,
           leaseGeneration: input.leaseGeneration,
         });

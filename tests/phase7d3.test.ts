@@ -130,7 +130,7 @@ describe('Phase 7D.3 — Curiosity Hook Title System', () => {
     for (const c of res.candidates) {
       expect(c.displayDuration).toBeGreaterThanOrEqual(0.8);
       expect(c.displayDuration).toBeLessThanOrEqual(1.5);
-      expect(c.lineCount).toBeLessThanOrEqual(2);
+      expect(c.lineCount).toBeLessThanOrEqual(3);
       // Must stay strictly above mainPanel.y (656px) so Stickman Concept A is never obscured
       expect(c.position.y).toBeLessThan(VGN_REEL_LAYOUT_V1.mainPanel.y);
       expect(c.position.y).toBeGreaterThanOrEqual(360);

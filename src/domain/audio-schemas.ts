@@ -4,7 +4,7 @@ export const LOCKED_VGN_VOICE = {
   provider: 'edge-tts',
   voiceId: 'vi-VN-NamMinhNeural',
   language: 'vi-VN',
-  rate: '0%',
+  rate: '+10%',
   licenseStatus: 'INTERNAL_TEST'
 } as const;
 

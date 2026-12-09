@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { and, desc, eq } from 'drizzle-orm';
 import { AppDatabase, SqliteClient } from '../db/client.js';
 import { jobEventLogs, reelJobs, sceneRecords, scriptVersions, videoVersions } from '../db/schema.js';
-import { OFFICIAL_CONCEPT_A_PROFILE, Storyboard, StoryboardSchema } from '../domain/storyboard-schemas.js';
+import { Storyboard, StoryboardSchema } from '../domain/storyboard-schemas.js';
 import { VGN_REEL_LAYOUT_V1 } from '../config/reel-layout.js';
 import { RenderedSceneSegment, SceneRenderer } from '../engine/scene-renderer.js';
 import { CameraMotion, SceneAssetInput, Timeline, TimelineBuilder, TransitionType } from '../engine/timeline-builder.js';
@@ -14,6 +14,7 @@ import { VideoOutputValidator, VideoValidationResult } from '../engine/video-out
 
 export interface SceneOverrideInput {
   sceneIndex: number;
+  durationS?: number;
   transitionIn?: TransitionType;
   transitionOut?: TransitionType;
   transitionDurationS?: number;
@@ -123,10 +124,8 @@ export class SceneAssemblyService {
     if (storyboard.jobId !== input.jobId || storyboard.scriptVersionId !== input.scriptVersionId) {
       throw new Error('SceneAssemblyService: Storyboard jobId/scriptVersionId mismatch');
     }
-    if (storyboard.characterProfileId !== OFFICIAL_CONCEPT_A_PROFILE.id) {
-      throw new Error(
-        `SceneAssemblyService: Storyboard characterProfileId "${storyboard.characterProfileId}" does not match locked "${OFFICIAL_CONCEPT_A_PROFILE.id}"`,
-      );
+    if (!storyboard.characterProfileId.trim()) {
+      throw new Error('SceneAssemblyService: Storyboard characterProfileId must not be empty');
     }
 
     const dbScenes = this.db
@@ -198,7 +197,7 @@ export class SceneAssemblyService {
 
       sceneInputs.push({
         sceneIndex: sbScene.sceneIndex,
-        durationS: rec.durationS,
+        durationS: ov?.durationS && ov.durationS > 0 ? ov.durationS : rec.durationS,
         imageAssetPath: imagePath,
         imageChecksumSha256: imageChecksum,
         animationAssetPath: animPath,

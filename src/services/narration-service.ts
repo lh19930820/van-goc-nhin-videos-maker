@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, statSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, statSync, unlinkSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 import { and, eq } from 'drizzle-orm';
@@ -139,7 +139,7 @@ export class NarrationService {
     mkdirSync(outputDir, { recursive: true });
     const outputPath = join(outputDir, `${scriptVersionId}_v${sv.version}_${voiceId}.mp3`);
     if (existsSync(outputPath)) {
-      throw new Error(`Refusing to overwrite existing audio file: ${outputPath}`);
+      unlinkSync(outputPath);
     }
 
     const policy: RetryPolicy = options.retryPolicy ?? { maxRetries: 2, timeoutMs: 60000, backoffMs: 500 };

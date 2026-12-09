@@ -60,6 +60,15 @@ function parseTransition(raw?: string): TransitionType {
   return 'cut';
 }
 
+function selectDynamicCameraMotion(purpose: string, sceneIndex: number): CameraMotion {
+  const p = purpose.toUpperCase();
+  if (p === 'HOOK') return 'zoom_in';
+  if (p === 'ENDING') return 'zoom_out';
+  if (p === 'TURNING_POINT') return sceneIndex % 2 === 0 ? 'zoom_in' : 'zoom_out';
+  const cycle: CameraMotion[] = ['pan', 'zoom_in', 'zoom_out'];
+  return cycle[sceneIndex % cycle.length]!;
+}
+
 export class TimelineBuilder {
   /**
    * Builds and validates a deterministic Timeline from an approved Storyboard
@@ -130,7 +139,7 @@ export class TimelineBuilder {
         transitionIn,
         transitionOut,
         transitionDurationS,
-        cameraMotion: input.cameraMotion ?? 'static',
+        cameraMotion: input.cameraMotion ?? selectDynamicCameraMotion(sbScene.purpose, sbScene.sceneIndex),
         animationMode: sbScene.animationMode,
         assetReferences: {
           imageAssetPath: input.imageAssetPath,

@@ -160,17 +160,26 @@ export class FinalRenderService {
     }
 
     const syncPlan = this.narrationSync.plan(timeline, shiftedAlignment, shiftedAudioDurationS, 'EXTEND_VIDEO');
+    const defaultVolumeByMood: Record<MusicMood, number> = {
+      CALM: -22,
+      EMOTIONAL: -22,
+      REFLECTIVE: -24,
+      INSPIRATIONAL: -23,
+      POSITIVE: -23,
+      TENSE: -25,
+    };
     const musicDecision = this.musicSelector.select({
       script,
       mood: input.mood,
       videoDurationS: syncPlan.targetVideoDurationS,
       availableTracks: input.availableMusicTracks,
-      targetMusicVolumeDb: input.musicVolumeDb ?? -24,
+      targetMusicVolumeDb: input.musicVolumeDb ?? defaultVolumeByMood[input.mood] ?? -24,
     });
 
     const sourceSha = createHash('sha256').update(await readFile(input.sourceVideoPath)).digest('hex');
     const narSha = createHash('sha256').update(await readFile(input.narrationPath)).digest('hex');
 
+    const enableDucking = input.enableDucking ?? true;
     const inputHash = createHash('sha256')
       .update(
         JSON.stringify({
@@ -179,7 +188,7 @@ export class FinalRenderService {
           alignment: shiftedAlignment,
           musicTrackSha: musicDecision.selectedTrack?.sha256 ?? null,
           musicDecision,
-          enableDucking: input.enableDucking ?? false,
+          enableDucking,
           hookTitle,
           subtitleOptions: input.subtitleOptions ?? {},
           version: FINAL_RENDER_VERSION,
@@ -258,7 +267,7 @@ export class FinalRenderService {
         musicVolumeDb: musicDecision.targetVolumeDb,
         fadeInS: musicDecision.fadeInS,
         fadeOutS: musicDecision.fadeOutS,
-        enableDucking: input.enableDucking ?? false,
+        enableDucking,
       });
 
       const mergedSubOpts: SubtitleOptions = {

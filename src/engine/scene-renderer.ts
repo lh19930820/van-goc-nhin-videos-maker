@@ -56,14 +56,14 @@ export function buildCameraFilter(
 ): string {
   const totalFrames = Math.max(1, Math.round(durationS * fps));
   const denom = Math.max(1, totalFrames - 1);
-  const subtleZoomIn = `scale=${width * 2}:${height * 2}:force_original_aspect_ratio=decrease,pad=${width * 2}:${height * 2}:(ow-iw)/2:(oh-ih)/2:color=${bgColor},zoompan=z='min(1.0+0.04*(on/${denom}),1.04)':d=${totalFrames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${width}x${height}:fps=${fps}`;
+  const subtleZoomIn = `scale=${width * 2}:${height * 2}:force_original_aspect_ratio=decrease,pad=${width * 2}:${height * 2}:(ow-iw)/2:(oh-ih)/2:color=${bgColor},zoompan=z='min(1.0+0.04*(on/${denom}),1.04)':d=${totalFrames}:x='iw/2-(iw/zoom/2)':y='ih*0.35-(ih/zoom*0.35)':s=${width}x${height}:fps=${fps}`;
 
   switch (motion) {
     case 'static':
     case 'zoom_in':
       return subtleZoomIn;
     case 'zoom_out':
-      return `scale=${width * 2}:${height * 2}:force_original_aspect_ratio=decrease,pad=${width * 2}:${height * 2}:(ow-iw)/2:(oh-ih)/2:color=${bgColor},zoompan=z='max(1.12-0.0008*on,1.0)':d=${totalFrames}:x='iw/2-(iw/zoom/2)':y='ih/2-(ih/zoom/2)':s=${width}x${height}:fps=${fps}`;
+      return `scale=${width * 2}:${height * 2}:force_original_aspect_ratio=decrease,pad=${width * 2}:${height * 2}:(ow-iw)/2:(oh-ih)/2:color=${bgColor},zoompan=z='max(1.12-0.0008*on,1.0)':d=${totalFrames}:x='iw/2-(iw/zoom/2)':y='ih*0.35-(ih/zoom*0.35)':s=${width}x${height}:fps=${fps}`;
     case 'pan':
       return `scale=${Math.round(width * 1.08)}:${height}:force_original_aspect_ratio=decrease,pad=${Math.round(width * 1.08)}:${height}:(ow-iw)/2:(oh-ih)/2:color=${bgColor},crop=${width}:${height}:'min(iw-${width},max(0,(iw-${width})*t/${durationS}))':0`;
   }
