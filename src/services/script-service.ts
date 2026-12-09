@@ -11,7 +11,29 @@ import {
   TopicInputSchema
 } from '../domain/script-schemas.js';
 import { LlmProvider, ProviderError, RetryPolicy } from '../ports/providers.js';
-import { buildVgnScriptPrompt, VGN_SCRIPT_PROMPT_VERSION } from '../prompts/vgn-script-prompt.js';
+import {
+  buildVgnEditorialReviewPrompt,
+  buildVgnScriptPrompt,
+  VGN_SCRIPT_PROMPT_VERSION,
+} from '../prompts/vgn-script-prompt.js';
+
+function normalizeScriptRaw(rawResult: unknown): unknown {
+  if (
+    rawResult &&
+    typeof rawResult === 'object' &&
+    !Array.isArray(rawResult) &&
+    Array.isArray((rawResult as Record<string, unknown>)['segments'])
+  ) {
+    const segs = (rawResult as { segments: Array<{ text?: unknown }> }).segments;
+    const computedWords = segs
+      .map((s) => (typeof s?.text === 'string' ? countVietnameseWords(s.text) : 0))
+      .reduce((a, b) => a + b, 0);
+    if (computedWords > 0) {
+      return { ...(rawResult as Record<string, unknown>), totalWordCount: computedWords };
+    }
+  }
+  return rawResult;
+}
 
 export class ScriptService {
   private readonly validator = new ScriptQualityValidator();
@@ -25,7 +47,7 @@ export class ScriptService {
   async generateScript(
     jobId: string,
     rawInput: TopicInput,
-    options: { retryPolicy?: RetryPolicy; modelVersion?: string } = {}
+    options: { retryPolicy?: RetryPolicy; modelVersion?: string; enableEditorialReview?: boolean } = {}
   ): Promise<{
     scriptVersion: typeof scriptVersions.$inferSelect;
     content: ScriptContent;
@@ -64,23 +86,7 @@ export class ScriptService {
     }
     if (lastErr) throw lastErr;
 
-    let normalizedRaw = rawResult;
-    if (
-      rawResult &&
-      typeof rawResult === 'object' &&
-      !Array.isArray(rawResult) &&
-      Array.isArray((rawResult as Record<string, unknown>)['segments'])
-    ) {
-      const segs = (rawResult as { segments: Array<{ text?: unknown }> }).segments;
-      const computedWords = segs
-        .map((s) => (typeof s?.text === 'string' ? countVietnameseWords(s.text) : 0))
-        .reduce((a, b) => a + b, 0);
-      if (computedWords > 0) {
-        normalizedRaw = { ...(rawResult as Record<string, unknown>), totalWordCount: computedWords };
-      }
-    }
-
-    const parsed = ScriptContentSchema.safeParse(normalizedRaw);
+    const parsed = ScriptContentSchema.safeParse(normalizeScriptRaw(rawResult));
     if (!parsed.success) {
       throw new ProviderError(
         'VALIDATION_ERROR',
@@ -89,7 +95,48 @@ export class ScriptService {
       );
     }
 
-    const content = parsed.data;
+    let content = parsed.data;
+    const shouldEditorialReview = options.enableEditorialReview ?? this.llmProvider.name !== 'mock-test-llm';
+    const maxEditorialRewrites = 2;
+    if (shouldEditorialReview) {
+      for (let iter = 1; iter <= maxEditorialRewrites; iter++) {
+        try {
+          const preReviewQuality = this.validator.validate(content, input.targetDurationSeconds);
+          const lintIssues = preReviewQuality.issues.filter((i) => i.severity === 'QUALITY_WARNING');
+          const review = await this.llmProvider.generateStructured<{
+            minScore?: number;
+            averageScore?: number;
+            primaryIssue?: string;
+            weaknesses?: string[];
+            needsRewrite?: boolean;
+            revisedScript?: unknown;
+          }>({
+            prompt: buildVgnEditorialReviewPrompt(input, content, iter, lintIssues),
+            schemaName: 'EditorialReviewResultSchema',
+            policy,
+          });
+          const scoreBelowThreshold =
+            (typeof review?.minScore === 'number' && review.minScore < 8) ||
+            (typeof review?.averageScore === 'number' && review.averageScore < 8);
+          if (!(review?.needsRewrite || scoreBelowThreshold) || !review?.revisedScript) {
+            break;
+          }
+          const revParsed = ScriptContentSchema.safeParse(normalizeScriptRaw(review.revisedScript));
+          if (!revParsed.success) {
+            break;
+          }
+          const revQuality = this.validator.validate(revParsed.data, input.targetDurationSeconds);
+          if (revQuality.status === 'VALIDATION_ERROR') {
+            break;
+          }
+          content = revParsed.data;
+        } catch {
+          // Keep last validated draft if editorial review pass fails transiently
+          break;
+        }
+      }
+    }
+
     const quality = this.validator.validate(content, input.targetDurationSeconds);
     if (quality.status === 'VALIDATION_ERROR') {
       throw new ProviderError(

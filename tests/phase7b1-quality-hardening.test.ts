@@ -1,7 +1,11 @@
 import { describe, it, expect } from 'vitest';
 import { ScriptQualityValidator } from '../src/domain/script-quality-validator.js';
 import { ScriptContent, ScriptContentSchema, TopicInputSchema } from '../src/domain/script-schemas.js';
-import { buildVgnScriptPrompt, VGN_SCRIPT_PROMPT_VERSION } from '../src/prompts/vgn-script-prompt.js';
+import {
+  buildVgnEditorialReviewPrompt,
+  buildVgnScriptPrompt,
+  VGN_SCRIPT_PROMPT_VERSION,
+} from '../src/prompts/vgn-script-prompt.js';
 
 function baseScript(overrides: Partial<ScriptContent> = {}): ScriptContent {
   return {
@@ -119,12 +123,77 @@ describe('Phase 7B.1 — Script Quality Hardening', () => {
     expect(validator.validate(withCta, 24).issues.some((i) => i.code === 'CTA_PRESENT_WARNING')).toBe(true);
   });
 
-  it('4. VGN prompt v1.1 includes brand principles, spoken Vietnamese voiceover, and multiple perspectives', () => {
-    expect(VGN_SCRIPT_PROMPT_VERSION).toBe('vgn-script-v1.1');
-    const prompt = buildVgnScriptPrompt(TopicInputSchema.parse({ topic: 'Áp lực đồng trang lứa' }));
+  it('4. VGN prompt v2.4 includes brand principles, target audience 14-50, creative angle, storytelling craft, dynamic segments, and editorial critic 8/10', () => {
+    expect(VGN_SCRIPT_PROMPT_VERSION).toBe('vgn-script-v2.4');
+    const topicInput = TopicInputSchema.parse({ topic: 'Áp lực đồng trang lứa' });
+    const prompt = buildVgnScriptPrompt(topicInput);
     expect(prompt).toContain('LỜI THOẠI VOICEOVER');
-    expect(prompt).toContain('đa góc nhìn');
-    expect(prompt).toContain('Không phán xét');
-    expect(prompt).toContain('Tiếng Việt tự nhiên khi đọc thành tiếng');
+    expect(prompt).toContain('14–50');
+    expect(prompt).toContain('CẤM TUYỆT ĐỐI');
+    expect(prompt).toContain("Show, Don't Tell");
+    expect(prompt).toContain('KHÔNG dùng khuôn cố định 5 phần');
+    const reviewPrompt = buildVgnEditorialReviewPrompt(topicInput, baseScript());
+    expect(reviewPrompt).toContain('EDITORIAL CRITIC');
+    expect(reviewPrompt).toContain('>= 8/10');
+    expect(reviewPrompt).toContain('Checklist soát lỗi biên tập');
+  });
+
+  it('5. Phase E2 lint warns on POV whiplash, typos, >8-word title, unintended loanwords, and "là khi" ending without rejecting', () => {
+    const validator = new ScriptQualityValidator();
+    const script = baseScript({
+      title: 'CÚ CLICK CHUỘT ÂM THẦM KẾT LIỄU ƯỚC MƠ ĐỜI NGƯỜI',
+      segments: [
+        { segmentIndex: 0, text: 'Ngón tay bạn lướt đến ô gửi CV khi bố mẹ cằn nhè.', estimatedDurationSeconds: 6, purpose: 'HOOK' },
+        { segmentIndex: 1, text: 'Góc bàn làm việc của Nam có chồng hồ sơ cũ và ảnh check-in.', estimatedDurationSeconds: 6, purpose: 'DEVELOPMENT' },
+        { segmentIndex: 2, text: 'Thấu hiểu là khi ta chọn im lặng bước qua.', estimatedDurationSeconds: 6, purpose: 'ENDING' },
+      ],
+      totalWordCount: 38,
+      estimatedDurationSeconds: 18,
+    });
+
+    const report = validator.validate(script);
+    expect(report.status).toBe('QUALITY_WARNING');
+    const codes = report.issues.map((i) => i.code);
+    expect(codes).toContain('POV_WHIPLASH_WARNING');
+    expect(codes).toContain('SUSPECT_VIETNAMESE_TYPO_WARNING');
+    expect(codes).toContain('HOOK_TITLE_TOO_LONG_WARNING');
+    expect(codes).toContain('UNINTENDED_LOANWORD_WARNING');
+    expect(codes).toContain('CLICHE_ENDING_WARNING');
+    expect(report.issues.every((i) => i.severity === 'QUALITY_WARNING')).toBe(true);
+  });
+
+  it('6. Phase E2 lint avoids false positives on dialogue quotes, "tình bạn"/"chúng ta", KPI, and 5-vs-non-5 segments', () => {
+    const validator = new ScriptQualityValidator();
+    const clean3Seg = baseScript({
+      title: 'MẤT BẠN KHÔNG CẦN CÃI VÃ',
+      segments: [
+        { segmentIndex: 0, text: 'Tình bạn không vỡ vì cãi vã, mà vì một người bận chạy KPI.', estimatedDurationSeconds: 6, purpose: 'HOOK' },
+        { segmentIndex: 1, text: 'Cậu nhắn cho người bạn thân: "Bạn ơi cuối tuần rảnh gặp nhé" rồi chờ mãi.', estimatedDurationSeconds: 7, purpose: 'DEVELOPMENT' },
+        { segmentIndex: 2, text: 'Không chung nhịp sống, hai người tự khắc bước chậm lại rồi xa dần.', estimatedDurationSeconds: 6, purpose: 'ENDING' },
+      ],
+      totalWordCount: 41,
+      estimatedDurationSeconds: 19,
+    });
+
+    const r3 = validator.validate(clean3Seg);
+    expect(r3.status).toBe('QUALITY_PASS');
+    expect(r3.issues).toHaveLength(0);
+
+    const clean5Seg = baseScript({
+      title: 'KHOẢNG LẶNG SAU CUỘC GỌI',
+      segments: [
+        { segmentIndex: 0, text: 'Chuông reo ba hồi rồi tắt.', estimatedDurationSeconds: 4, purpose: 'HOOK' },
+        { segmentIndex: 1, text: 'Chúng ta thường nghĩ ngày mai gọi lại vẫn kịp.', estimatedDurationSeconds: 5, purpose: 'DEVELOPMENT' },
+        { segmentIndex: 2, text: 'Nhưng ngoài hiên, mẹ vẫn giữ điện thoại trên tay.', estimatedDurationSeconds: 5, purpose: 'TURNING_POINT' },
+        { segmentIndex: 3, text: 'Bữa cơm tối nguội dần trên bàn gỗ.', estimatedDurationSeconds: 5, purpose: 'DEVELOPMENT' },
+        { segmentIndex: 4, text: 'Có những cuộc gọi chỉ mất ba phút, nhưng người chờ đã đợi cả ngày.', estimatedDurationSeconds: 5, purpose: 'ENDING' },
+      ],
+      totalWordCount: 51,
+      estimatedDurationSeconds: 24,
+    });
+
+    const r5 = validator.validate(clean5Seg);
+    expect(r5.status).toBe('QUALITY_PASS');
+    expect(r5.issues).toHaveLength(0);
   });
 });

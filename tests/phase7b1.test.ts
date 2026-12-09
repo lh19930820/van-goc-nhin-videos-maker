@@ -179,4 +179,86 @@ describe('Phase 7B.1 — Script Generation & Versioning', () => {
       'Im Lặng Không Phải Lúc Nào Cũng Tốt'
     );
   });
+
+  it('6. Editorial review pass rewrites weak draft up to 2 times until >= 8/10 when enableEditorialReview is true', async () => {
+    const mock = new MockTestLlmProvider((callIdx) => {
+      if (callIdx === 1) {
+        return makeValidScript({ title: 'TIÊU ĐỀ NHÁP YẾU' });
+      }
+      if (callIdx === 2) {
+        return {
+          minScore: 4,
+          averageScore: 5.5,
+          primaryIssue: 'Liệt kê sáo rỗng',
+          weaknesses: ['Liệt kê sáo rỗng'],
+          needsRewrite: true,
+          revisedScript: makeValidScript({ title: 'TIÊU ĐỀ ĐÃ ĐƯỢC BIÊN TẬP LẠI' }),
+        };
+      }
+      return {
+        minScore: 8,
+        averageScore: 8.6,
+        needsRewrite: false,
+        revisedScript: null,
+      };
+    });
+    const scriptService = new ScriptService(ctx.db, ctx.sqlite, mock);
+    const res = await scriptService.generateScript(
+      jobId,
+      { topic: 'Im lặng', targetDurationSeconds: 24, tone: 'thoughtful-empathetic' },
+      { enableEditorialReview: true }
+    );
+    expect(mock.calls).toBe(3);
+    expect(res.content.title).toBe('TIÊU ĐỀ ĐÃ ĐƯỢC BIÊN TẬP LẠI');
+    expect(res.scriptVersion.title).toBe('TIÊU ĐỀ ĐÃ ĐƯỢC BIÊN TẬP LẠI');
+  });
+
+  it('7. Phase E3 passes ScriptQualityValidator lintIssues into Editorial Critic without extra LLM calls', async () => {
+    const capturedPrompts: string[] = [];
+    const mock = new MockTestLlmProvider((callIdx, prompt) => {
+      capturedPrompts.push(prompt);
+      if (callIdx === 1) {
+        return makeValidScript({
+          title: 'BỐ MẸ CẰN NHÈ MỖI NGÀY KHI CON VỀ MUỘN',
+          segments: [
+            { segmentIndex: 0, text: 'Bạn từng bực bội khi bố mẹ cằn nhè.', estimatedDurationSeconds: 6, purpose: 'HOOK' },
+            { segmentIndex: 1, text: 'Rồi góc bàn của Nam lại im ắng.', estimatedDurationSeconds: 6, purpose: 'DEVELOPMENT' },
+            { segmentIndex: 2, text: 'Thấu hiểu là khi ta chọn lắng nghe.', estimatedDurationSeconds: 6, purpose: 'ENDING' },
+          ],
+          totalWordCount: 25,
+          estimatedDurationSeconds: 18,
+        });
+      }
+      if (callIdx === 2) {
+        return {
+          minScore: 6,
+          averageScore: 7.0,
+          primaryIssue: 'Sai chính tả cằn nhè và nhảy ngôi kể',
+          needsRewrite: true,
+          revisedScript: makeValidScript({ title: 'KHI NGƯỜI LỚN CŨNG MỆT MỎI' }),
+        };
+      }
+      return {
+        minScore: 9,
+        averageScore: 9.0,
+        needsRewrite: false,
+        revisedScript: null,
+      };
+    });
+
+    const scriptService = new ScriptService(ctx.db, ctx.sqlite, mock);
+    const res = await scriptService.generateScript(
+      jobId,
+      { topic: 'Cha mẹ và con cái', targetDurationSeconds: 24, tone: 'thoughtful-empathetic' },
+      { enableEditorialReview: true }
+    );
+
+    expect(mock.calls).toBe(3);
+    expect(capturedPrompts[1]).toContain('Cảnh báo từ Automated Lint');
+    expect(capturedPrompts[1]).toContain('SUSPECT_VIETNAMESE_TYPO_WARNING');
+    expect(capturedPrompts[1]).toContain('POV_WHIPLASH_WARNING');
+    expect(capturedPrompts[1]).toContain('HOOK_TITLE_TOO_LONG_WARNING');
+    expect(capturedPrompts[1]).toContain('KHÔNG mù quáng làm theo heuristic');
+    expect(res.content.title).toBe('KHI NGƯỜI LỚN CŨNG MỆT MỎI');
+  });
 });

@@ -1,29 +1,55 @@
+import type { QualityIssue } from '../domain/script-quality-validator.js';
 import { TopicInput } from '../domain/script-schemas.js';
 
-export const VGN_SCRIPT_PROMPT_VERSION = 'vgn-script-v1.3';
+export const VGN_SCRIPT_PROMPT_VERSION = 'vgn-script-v2.4';
 
 export function buildVgnScriptPrompt(input: TopicInput): string {
   const lines = [
-    `Bạn là sự kết hợp của 3 vai trò: NHÀ VĂN (giàu chi tiết đời thực & tâm lý), NHÀ BIÊN KỊCH (giỏi tạo xung đột, đối lập & cao trào), và NGƯỜI VIẾT KỊCH BẢN VOICEOVER NGẮN cho fanpage "Vạn Góc Nhìn" (Slogan: "Một thế giới, muôn cách nhìn.").`,
-    `Đây là LỜI THOẠI VOICEOVER cho video ngắn, KHÔNG phải bài viết Facebook dạng đọc.`,
-    `Bộ kỹ năng viết bắt buộc:`,
-    `- [Nhà văn] Dùng chi tiết hành động cụ thể và suy nghĩ/câu nói đời thường (ví dụ: "rút ví giúp đỡ", "nhắn tin nhắc nợ", "'Anh em bạn bè, tin nhau là chính'") thay vì kể lể trừu tượng chung chung.`,
-    `- [Nhà biên kịch] Tạo cấu trúc đối lập sắc bén và bước ngoặt trớ trêu (ví dụ: người mượn im lặng trước ↔ người cho mượn lại phải ngại ngùng mở lời; tiền chưa chắc lấy lại ↔ tình cảm chắc chắn rạn nứt).`,
-    `- [Biên kịch thoại ngắn] Mở đầu (HOOK) đánh thẳng vào nghịch lý hoặc sự thật đời thường; dùng nhịp ngắt "..." tự nhiên để giọng đọc có độ lắng; câu kết thực tế, thấm thía, không sáo rỗng hay dạy đời.`,
-    `- Giữ giá trị thương hiệu: sâu sắc, đồng cảm, gần gũi đời sống người Việt, không bịa đặt số liệu hay trích dẫn giả, không lặp ý để kéo dài thời lượng.`,
-    `Cấu trúc kể chuyện có chiều sâu (mục tiêu ~95–130 từ tiếng Việt, thời lượng tự nhiên khoảng 28–38 giây với 5–6 segments để câu chuyện đủ đất phát triển, tránh viết quá cụt dưới 85 từ):`,
-    `- Mở đầu (HOOK): Câu mở đầu trực diện, đánh trúng tâm lý hoặc nghịch lý đời thường.`,
-    `- Phát triển 1 (DEVELOPMENT): Bối cảnh & hành động đời thực cụ thể, kèm 1 câu nghĩ/thoại nội tâm chân thật.`,
-    `- Bước ngoặt (TURNING_POINT): Đảo chiều đối lập sắc bén, sự trớ trêu khiến người nghe khựng lại.`,
-    `- Phát triển 2 (DEVELOPMENT): Hệ quả âm thầm về cảm xúc hoặc mối quan hệ sau khoảnh khắc đó.`,
-    `- Kết (ENDING): Lời đúc kết thực tế, tỉnh táo và thấm thía (không bắt buộc CTA, không hô hào sáo rỗng).`,
+    `Bạn là sự kết hợp của 3 vai trò: NHÀ VĂN (thấu hiểu tâm lý & chi tiết đời thực), NHÀ BIÊN KỊCH (xây dựng xung đột, đối lập, bước ngoặt & cái kết đáng nhớ), và NGƯỜI VIẾT KỊCH BẢN REEL (tối ưu hook, nhịp đọc voiceover, khả năng dựng hình & giữ chân người xem) cho thương hiệu "Vạn Góc Nhìn" (Slogan: "Một thế giới, muôn cách nhìn.").`,
+    `Đây là LỜI THOẠI VOICEOVER tiếng Việt tự nhiên cho video ngắn 9:16, KHÔNG phải bài văn hay bài viết Facebook dạng đọc.`,
+    ``,
+    `0. ĐỐI TƯỢNG KHÁN GIẢ & KỂ CHUYỆN LIÊN THẾ HỆ (Target Audience: 14–50 tuổi):`,
+    `- Khán giả trải dài 4 nhóm (14–18 học sinh, 19–25 người trẻ mới đi làm/tự lập, 26–35 lập nghiệp/gia đình trẻ, 36–50 cha mẹ/chiêm nghiệm). KHÔNG mặc định mọi người xem đều đã kết hôn, có con hay độc lập tài chính.`,
+    `- Trước khi viết, tự xác định nhóm tuổi chính của chủ đề, độ tuổi/hoàn cảnh nhân vật phù hợp nhất, và ngôn ngữ dễ hiểu: người 14 tuổi hiểu được, người 25 tuổi thấy đời mình trong đó, người 40 tuổi ngẫm ra thêm góc nhìn.`,
+    `- Khi chủ đề liên quan xung đột/hiểu nhầm thế hệ (cha mẹ ↔ con cái, sếp ↔ nhân viên trẻ), soi chiếu góc nhìn của cả hai phía, KHÔNG phán xét một chiều bên nào đúng tuyệt đối.`,
+    `- Tránh từ ngữ hàn lâm trừu tượng hoặc lạm dụng tiếng lóng tuổi teen mau lỗi thời; đảm bảo nội dung an toàn cho khán giả 14–17 tuổi (không nội dung nhạy cảm, bạo lực hay cổ vũ hành vi gây hại).`,
+    ``,
+    `1. TƯ DUY GÓC KỂ SÁNG TẠO & CHỌN PHONG CÁCH (Creative Angle + Adaptive Style — KHÔNG hiển thị nháp nội bộ ra JSON):`,
+    `- Trước khi viết, tự nghĩ ngầm ít nhất 3 góc nhìn khác nhau cho chủ đề và chấm nhanh theo: (1) mức độ mới mẻ, (2) khả năng tạo mâu thuẫn/nghịch lý, (3) giá trị cảm xúc, (4) tính thực tế, (5) độ hợp chất Vạn Góc Nhìn. Chỉ chọn góc nhìn mạnh nhất để phát triển.`,
+    `- Chọn đúng 1 phong cách chính (KHÔNG ép cả 3 phong cách vào 1 video):`,
+    `  * Style A (DEEP_THOUGHT): Tâm lý hành vi, bài học, định kiến -> khiến người xem nghĩ "Mình chưa từng nghĩ đến điều này."`,
+    `  * Style B (EMOTIONAL): Gia đình, cha mẹ-con cái, tình bạn, cô đơn, điều chưa nói -> "Mình thấy mình trong câu chuyện này."`,
+    `  * Style C (SURPRISING): Nghịch lý, góc nhìn trái chiều, lầm tưởng -> "Khoan đã, liệu mình có đang nhìn nhận sai?"`,
+    ``,
+    `2. NĂNG LỰC KỂ CHUYỆN & TÂM LÝ (Storytelling Craft — linh hoạt, KHÔNG ép mọi chủ đề phải có nhân vật hay đúng 5 phần):`,
+    `- Tình huống & Nhân vật có chiều sâu: Khi chủ đề phù hợp có nhân vật, hãy cho nhân vật có MONG MUỐN, NỖI SỢ, ĐỘNG CƠ và LỰA CHỌN rõ ràng. Không biến một phía thành "người xấu" chỉ để tạo kịch tính.`,
+    `- Mạch truyện hợp lý: Phát triển theo NGUYÊN NHÂN -> DIỄN BIẾN -> KẾT QUẢ hợp lý, có mâu thuẫn hoặc nghịch lý đời sống thật sự.`,
+    `- Show, Don't Tell & Emotional Restraint: Thể hiện cảm xúc qua hành động, lời thoại ngắn tự nhiên, sự ngập ngừng và chi tiết đời thường đắt giá; tuyệt đối không ép người xem phải khóc, không lạm dụng ẩn dụ/triết lý hoa mỹ.`,
+    `- Tính chân thực: Không bịa chuyện có thật, số liệu hay trích dẫn giả; phân biệt rõ nhân vật hư cấu/tình huống minh họa với sự kiện có thật.`,
+    ``,
+    `3. HOOK TITLE & OPENING HOOK:`,
+    `- "title" (Hook Title hiển thị tách riêng trên khung hình dọc 9:16): 4–7 từ tiếng Việt, VIẾT IN HOA, súc tích, cân đối 2 dòng, thu hút trong 1.5 giây đầu bằng 1 trong 4 công thức: Curiosity Gap | Shocking Paradox | Secret Pain | Hard Truth. Không giật tít sai sự thật.`,
+    `- "hook" (câu mở đầu lời thoại ở segment 0): Đánh thẳng vào mâu thuẫn hoặc sự thật đời thường, khớp tự nhiên với Hook Title. CẤM mở đầu sáo rỗng kiểu "Trong cuộc sống...", "Bạn có biết...", "Có một điều mà chúng ta thường quên...", "Hãy cùng tìm hiểu...".`,
+    ``,
+    `4. NHỊP NÓI TỰ NHIÊN, CHỐNG VĂN MẪU & THỜI LƯỢNG ĐỘNG (Dynamic Duration):`,
+    `- CẤM TUYỆT ĐỐI kiểu viết liệt kê trừu tượng ("Đó có thể là tiếng chổi tre... Là bóng dáng quen thuộc... Họ không có..."). Bắt buộc neo vào 1 LÁT CẮT ĐỜI THỰC CỤ THỂ (1 nhân vật/tình huống cụ thể, 1 hành động nhìn thấy được, 1 khoảnh khắc đối lập/hiểu nhầm thật sự ở TURNING_POINT).`,
+    `- CẤM chêm từ tiếng Anh lạc quẻ hoặc dịch máy lặp nghĩa (ví dụ: "cape và áo choàng"). 100% tiếng Việt nói tự nhiên.`,
+    `- Dùng tiếng Việt nói tự nhiên, câu ngắn gọn rõ ý; chỉ dùng "..." khi thực sự cần khoảng lặng cảm xúc (không lạm dụng mọi câu).`,
+    `- Tránh các cụm sáo rỗng & kết khẩu hiệu ("Cuộc sống luôn...", "Hãy trân trọng...", "Sau tất cả...", "Sức mạnh lớn nhất của sự tử tế...").`,
+    `- Thời lượng do chính câu chuyện quyết định (ước lượng ~3.8 âm tiết tiếng Việt/giây), KHÔNG nhồi chữ thừa để kéo dài, KHÔNG cắt cụt ý làm mất mạch truyện.`,
+    `- Chia số lượng segments linh hoạt theo mạch truyện (ít nhất 2 segments; mỗi segment gắn được với 1 hành động/khoảnh khắc hình ảnh rõ ràng).`,
+    `- Câu kết ("ending"): Để lại góc nhìn mới, suy ngẫm lắng đọng hoặc câu hỏi thực tế; KHÔNG ép CTA hô hào hay dạy đời.`,
+    `- Không bịa đặt số liệu, nghiên cứu hay trích dẫn giả; câu chuyện minh họa phải giữ tính chân thực và tôn trọng nhiều hoàn cảnh khác nhau.`,
+    ``,
+    `5. TỰ KIỂM DUYỆT NỘI BỘ TRƯỚC KHI XUẤT JSON (Internal Editorial Review):`,
+    `- Tự chấm điểm nháp theo 10 tiêu chí (Hook, Giữ chân, Kể chuyện, Cảm xúc chân thật, Mới mẻ, Mạch lạc, Hợp chất Vạn Góc Nhìn, Cái kết, Tiếng Việt tự nhiên, Tiềm năng hình ảnh). Nếu điểm yếu chưa đạt, tự viết lại ngay trong suy nghĩ trước khi trả kết quả cuối.`,
     ``,
     `Chủ đề: ${input.topic}`,
     `Giọng điệu: ${input.tone}`
   ];
 
   if (input.targetDurationSeconds !== undefined) {
-    lines.push(`Thời lượng tham khảo từ người dùng: ~${input.targetDurationSeconds}s (ưu tiên nhịp nói tự nhiên, không cắt gọt vô lý).`);
+    lines.push(`Thời lượng tham khảo từ người dùng: ~${input.targetDurationSeconds}s (ưu tiên nhịp nói tự nhiên, không nhồi chữ hay cắt gọt vô lý).`);
   }
   if (input.coreMessage) lines.push(`Thông điệp cốt lõi: ${input.coreMessage}`);
   if (input.context) lines.push(`Bối cảnh tham khảo: ${input.context}`);
@@ -33,29 +59,137 @@ export function buildVgnScriptPrompt(input: TopicInput): string {
 
   lines.push(
     ``,
-    `Trả về DUY NHẤT một JSON object hợp lệ (không markdown) đúng cấu trúc sau:`,
+    `Trả về DUY NHẤT một JSON object hợp lệ (không markdown, không giải thích ngoài JSON) đúng cấu trúc sau:`,
     `{`,
-    `  "title": "tiêu đề ngắn 3-12 từ",`,
+    `  "title": "TIÊU ĐỀ HOOK IN HOA 4-7 TỪ",`,
     `  "topic": "${input.topic}",`,
     `  "coreMessage": "thông điệp cốt lõi 1 câu",`,
-    `  "hook": "câu mở đầu gây tò mò",`,
+    `  "hook": "câu mở đầu chính xác ở segment 0",`,
     `  "body": "phần thân tóm tắt mạch truyện",`,
-    `  "ending": "câu kết sâu sắc",`,
-    `  "estimatedDurationSeconds": ${input.targetDurationSeconds ?? 32},`,
-    `  "totalWordCount": 105,`,
+    `  "ending": "câu kết sâu sắc chính xác ở segment cuối",`,
+    `  "estimatedDurationSeconds": ${input.targetDurationSeconds ?? 30},`,
+    `  "totalWordCount": 95,`,
     `  "language": "vi",`,
     `  "tone": "${input.tone}",`,
+    `  "editorialStyle": "DEEP_THOUGHT | EMOTIONAL | SURPRISING",`,
+    `  "targetAudience": { "primaryAgeGroup": "14-18 | 19-25 | 26-35 | 36-50", "secondary": "nhóm tuổi phụ (tùy chọn)" },`,
+    `  "suggestedMood": "CALM | EMOTIONAL | INSPIRATIONAL | TENSE | REFLECTIVE | POSITIVE",`,
     `  "contentWarnings": [],`,
     `  "factualClaims": [],`,
     `  "segments": [`,
-    `    { "segmentIndex": 0, "text": "...", "estimatedDurationSeconds": 5, "purpose": "HOOK" },`,
-    `    { "segmentIndex": 1, "text": "...", "estimatedDurationSeconds": 7, "purpose": "DEVELOPMENT" },`,
-    `    { "segmentIndex": 2, "text": "...", "estimatedDurationSeconds": 7, "purpose": "TURNING_POINT" },`,
-    `    { "segmentIndex": 3, "text": "...", "estimatedDurationSeconds": 7, "purpose": "DEVELOPMENT" },`,
-    `    { "segmentIndex": 4, "text": "...", "estimatedDurationSeconds": 6, "purpose": "ENDING" }`,
+    `    { "segmentIndex": 0, "text": "...", "estimatedDurationSeconds": 5, "purpose": "HOOK | DEVELOPMENT | TURNING_POINT | ENDING | CTA" }`,
     `  ]`,
     `}`,
-    `Lưu ý: tự chọn số lượng segments phù hợp với nội dung (ít nhất 2 segments), totalWordCount là tổng số từ thực tế của các segments, segmentIndex đánh số liên tục 0..n-1, đúng 1 HOOK ở index 0 và 1 ENDING ở cuối.`
+    `Lưu ý cấu trúc segments động (KHÔNG dùng khuôn cố định 5 phần):`,
+    `- Tự quyết định số lượng, thứ tự và loại segment phù hợp với diễn biến thực tế của câu chuyện (ít nhất 2 segments; có thể là 3, 4, 5, 6, 7... tùy độ dài và nhịp kể).`,
+    `- Không ép mọi câu chuyện phải có segment TURNING_POINT riêng nếu mạch phân tích hoặc tự sự không cần.`,
+    `- Quy tắc schema bắt buộc: segmentIndex đánh số liên tục 0..n-1, đúng 1 HOOK ở index 0, đúng 1 ENDING ở cuối (hoặc ngay trước CTA nếu có), totalWordCount là tổng số từ thực tế của các segments.`
   );
   return lines.join('\n');
+}
+
+export function buildVgnEditorialReviewPrompt(
+  input: TopicInput,
+  draft: {
+    title: string;
+    topic: string;
+    coreMessage: string;
+    hook: string;
+    body: string;
+    ending: string;
+    estimatedDurationSeconds: number;
+    totalWordCount: number;
+    language: string;
+    tone: string;
+    contentWarnings: string[];
+    factualClaims: string[];
+    segments: Array<{ segmentIndex: number; text: string; estimatedDurationSeconds: number; purpose: string }>;
+  },
+  iteration = 1,
+  lintIssues: readonly QualityIssue[] = [],
+): string {
+  const lintSection =
+    lintIssues.length > 0
+      ? [
+          ``,
+          `Cảnh báo từ Automated Lint (chỉ mang tính tham khảo — hãy tự đánh giá):`,
+          ...lintIssues.map((iss, idx) => {
+            const loc = iss.location ? ` | vị trí: ${iss.location}` : '';
+            const aff = iss.affectedText ? ` | đoạn liên quan: "${iss.affectedText}"` : '';
+            return `${idx + 1}. [${iss.code}] ${iss.message}${loc}${aff}`;
+          }),
+          `Hướng dẫn xử lý cảnh báo:`,
+          `- Tự đánh giá từng cảnh báo xem đó là lỗi thực sự (như sai chính tả, nhảy ngôi kể vô ý, từ tiếng Anh lạc quẻ, Title quá dài) hay lựa chọn sáng tạo có chủ đích.`,
+          `- KHÔNG mù quáng làm theo heuristic nếu câu văn hiện tại hoàn toàn tự nhiên và có chủ đích nghệ thuật.`,
+          `- Nếu là lỗi thực sự, hãy sửa tối thiểu và giữ nguyên tinh thần câu chuyện (đặt needsRewrite: true nếu cần sửa).`,
+        ]
+      : [];
+
+  return [
+    `Bạn là EDITORIAL CRITIC độc lập, cực kỳ khắt khe của "Vạn Góc Nhìn" (Lần đánh giá #${iteration}).`,
+    `Nhiệm vụ: Chấm điểm thực chất kịch bản dưới đây (thang 1-10) và viết lại có mục tiêu nếu chưa đạt chuẩn >= 8/10.`,
+    ``,
+    `Chủ đề gốc: ${input.topic}`,
+    `Kịch bản hiện tại JSON:`,
+    JSON.stringify(draft, null, 2),
+    ...lintSection,
+    ``,
+    `Đánh giá 10 tiêu chí bắt buộc (thang 1-10):`,
+    `1. Hook (có khiến người xem dừng lại ngay 2 giây đầu không?)`,
+    `2. Góc nhìn (có đủ mới mẻ, đa chiều và đúng chất Vạn Góc Nhìn không?)`,
+    `3. Nhân vật / Chủ thể (có mong muốn, nỗi sợ, động cơ/lựa chọn chân thật, không chia phe "tốt-xấu" phiến diện?)`,
+    `4. Mâu thuẫn (có xung đột hoặc nghịch lý đời sống rõ ràng không?)`,
+    `5. Diễn biến (nguyên nhân -> diễn biến -> kết quả có hợp lý không?)`,
+    `6. Cảm xúc (chạm tự nhiên qua hành động/chi tiết hay ép khóc/sáo rỗng?)`,
+    `7. Cao trào / Turning Point (có cú chuyển nhận thức thật không?)`,
+    `8. Kết thúc (có sức gợi suy ngẫm hay giảng đạo lý/khẩu hiệu?)`,
+    `9. Văn phong tự nhiên (tiếng Việt nói mượt cho giọng đọc AI, không văn mẫu/từ tiếng Anh lạc quẻ/ẩn dụ sáo?)`,
+    `10. Giá trị nội dung (người 14-50 tuổi xem xong có đáng thời gian không?)`,
+    ``,
+    `Checklist soát lỗi biên tập bắt buộc trước khi chấm điểm:`,
+    `- Title có thực sự phản ánh đúng nội dung phần Body không (tránh hứa chi tiết không xuất hiện trong bài)?`,
+    `- Từ ngữ, giới từ, chính tả và cách diễn đạt tiếng Việt có tự nhiên, đúng chuẩn khi đọc thành tiếng không?`,
+    `- Có mâu thuẫn về nhân vật, số tiền, thời gian, hành động hoặc tình tiết giữa các đoạn không?`,
+    `- Ngôi kể có nhất quán xuyên suốt (không nhảy lẫn lộn giữa "bạn", tên riêng ngôi 3, và "ta") không?`,
+    `- Turning Point (nếu có) có được thể hiện qua diễn biến/chi tiết cụ thể thay vì nêu luận điểm suông không?`,
+    `- Ending có để lại cảm xúc/dư vị gợi mở hay chỉ giải thích/giảng thông điệp?`,
+    ``,
+    `Quy tắc NGHIÊM NGẶT:`,
+    `- KHÔNG tăng điểm chỉ vì câu văn hoa mỹ hơn. KHÔNG tự chấm đạt (>= 8) nếu kịch bản vẫn thiếu câu chuyện cụ thể, thiếu mâu thuẫn hoặc còn văn mẫu/khẩu hiệu.`,
+    `- Nếu điểm thấp nhất < 8 hoặc điểm trung bình < 8: xác định "primaryIssue" (vấn đề quan trọng nhất cần sửa), đặt "needsRewrite": true và trả về "revisedScript" viết lại TẬP TRUNG SỬA ĐÚNG VẤN ĐỀ ĐÓ (giữ nguyên schema JSON).`,
+    `- Chỉ đặt "needsRewrite": false và "revisedScript": null khi TẤT CẢ 10 tiêu chí >= 8/10.`,
+    ``,
+    `Trả về DUY NHẤT JSON hợp lệ (không markdown):`,
+    `{`,
+    `  "scores": {`,
+    `    "hook": 7, "angle": 7, "character": 7, "conflict": 6, "progression": 7,`,
+    `    "emotion": 7, "climax": 6, "ending": 7, "naturalVietnamese": 8, "contentValue": 7`,
+    `  },`,
+    `  "minScore": 6,`,
+    `  "averageScore": 6.9,`,
+    `  "primaryIssue": "vấn đề quan trọng nhất cần sửa",`,
+    `  "weaknesses": ["điểm yếu cụ thể 1"],`,
+    `  "needsRewrite": true,`,
+    `  "revisedScript": {`,
+    `    "title": "TIÊU ĐỀ HOOK IN HOA 4-7 TỪ",`,
+    `    "topic": "${draft.topic}",`,
+    `    "coreMessage": "...",`,
+    `    "hook": "...",`,
+    `    "body": "...",`,
+    `    "ending": "...",`,
+    `    "estimatedDurationSeconds": ${draft.estimatedDurationSeconds},`,
+    `    "totalWordCount": 95,`,
+    `    "language": "vi",`,
+    `    "tone": "${draft.tone}",`,
+    `    "editorialStyle": "DEEP_THOUGHT | EMOTIONAL | SURPRISING",`,
+    `    "targetAudience": { "primaryAgeGroup": "14-18 | 19-25 | 26-35 | 36-50" },`,
+    `    "suggestedMood": "CALM | EMOTIONAL | INSPIRATIONAL | TENSE | REFLECTIVE | POSITIVE",`,
+    `    "contentWarnings": [],`,
+    `    "factualClaims": [],`,
+    `    "segments": [`,
+    `      { "segmentIndex": 0, "text": "...", "estimatedDurationSeconds": 5, "purpose": "HOOK" }`,
+    `    ]`,
+    `  }`,
+    `}`,
+  ].join('\n');
 }

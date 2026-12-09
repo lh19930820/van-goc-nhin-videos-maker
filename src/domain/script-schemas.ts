@@ -1,4 +1,14 @@
 import { z } from 'zod';
+import { MusicMoodSchema } from './music-schemas.js';
+
+export const EditorialStyleSchema = z.enum(['DEEP_THOUGHT', 'EMOTIONAL', 'SURPRISING']);
+export type EditorialStyle = z.infer<typeof EditorialStyleSchema>;
+
+export const ScriptTargetAudienceSchema = z.object({
+  primaryAgeGroup: z.enum(['14-18', '19-25', '26-35', '36-50']).default('19-25'),
+  secondary: z.string().trim().optional(),
+});
+export type ScriptTargetAudience = z.infer<typeof ScriptTargetAudienceSchema>;
 
 export const SegmentPurposeSchema = z.enum([
   'HOOK',
@@ -51,6 +61,9 @@ export const ScriptContentSchema = z
     totalWordCount: z.number().int().positive(),
     language: z.literal('vi'),
     tone: z.string().trim().min(1),
+    editorialStyle: EditorialStyleSchema.optional(),
+    targetAudience: ScriptTargetAudienceSchema.optional(),
+    suggestedMood: MusicMoodSchema.optional(),
     contentWarnings: z.array(z.string()).default([]),
     factualClaims: z.array(z.string()).default([]),
     segments: z.array(ScriptSegmentSchema).min(2)

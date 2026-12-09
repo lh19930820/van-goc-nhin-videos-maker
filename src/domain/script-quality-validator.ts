@@ -1,4 +1,53 @@
-import { ScriptContent, ScriptContentSchema } from './script-schemas.js';
+import { countVietnameseWords, ScriptContent, ScriptContentSchema } from './script-schemas.js';
+
+const SUSPECT_VIETNAMESE_TYPOS = ['cằn nhè', 'hạ sạng', 'hoàn toàn vô âm'] as const;
+const UNINTENDED_LOANWORD_REGEX = /(?:^|[\s,.;:!?'"“”‘’()\-])(click|check-in|cape)(?=$|[\s,.;:!?'"“”‘’()\-])/iu;
+const CLICHE_ENDING_REGEX = /(?:^|[\s,.;:!?])là khi(?=$|[\s,.;:!?])/iu;
+
+function stripQuotedDialogue(text: string): string {
+  return text
+    .replace(/"[^"]*"/g, ' ')
+    .replace(/“[^”]*”/g, ' ')
+    .replace(/'[^']*'/g, ' ')
+    .replace(/‘[^’]*’/g, ' ');
+}
+
+function detectNarratorPovWhiplash(segments: ScriptContent['segments']): string | null {
+  const detectedPovs = new Set<string>();
+
+  for (const seg of segments) {
+    const prose = stripQuotedDialogue(seg.text).normalize('NFC');
+    if (!prose.trim()) continue;
+
+    // Remove compound nouns containing "bạn" before checking 2nd-person pronoun "bạn"
+    const withoutFriendNouns = prose.replace(
+      /\b(?:tình|người|nhóm|đôi|bạn bè|bạn thân|bạn học|bạn cũ|bạn đồng nghiệp|bạn cùng)\s*bạn\b|\bbạn\s+(?:bè|thân|học|cũ|đồng nghiệp|cùng)\b/giu,
+      ' ',
+    );
+    if (/(?:^|[\s,.;:!?])bạn(?=$|[\s,.;:!?])/iu.test(withoutFriendNouns)) {
+      detectedPovs.add('2nd-person ("bạn")');
+    }
+
+    // Check 1st-person narrator pronoun ("tôi" or bare "ta", excluding "người ta" and "chúng ta")
+    const withoutGroupTa = prose.replace(/\b(?:người|chúng)\s+ta\b/giu, ' ');
+    if (/(?:^|[\s,.;:!?])(?:ta|tôi)(?=$|[\s,.;:!?])/iu.test(withoutGroupTa)) {
+      detectedPovs.add('1st-person ("ta"/"tôi")');
+    }
+
+    // Check explicit 3rd-person protagonist reference
+    if (
+      /(?:^|[\s,.;:!?])(?:anh ấy|cô ấy|cậu ấy|đứa con|cậu|hắn)(?=$|[\s,.;:!?])/iu.test(prose) ||
+      /(?:của|với|nhìn|khiến)\s+(?:Minh|Nam|Lan|Hùng|An|Hoa|Tuấn|Linh|Hương|Long|Trang)(?=$|[\s,.;:!?])/u.test(prose)
+    ) {
+      detectedPovs.add('3rd-person character');
+    }
+  }
+
+  if (detectedPovs.size >= 2) {
+    return `Narrator perspective shifts across segments (${[...detectedPovs].join(' -> ')}); verify POV consistency.`;
+  }
+  return null;
+}
 
 export type QualityIssueSeverity = 'VALIDATION_ERROR' | 'QUALITY_WARNING';
 
@@ -6,6 +55,8 @@ export interface QualityIssue {
   readonly code: string;
   readonly severity: QualityIssueSeverity;
   readonly message: string;
+  readonly location?: string;
+  readonly affectedText?: string;
 }
 
 export type QualityStatus = 'QUALITY_PASS' | 'QUALITY_WARNING' | 'VALIDATION_ERROR';
@@ -101,6 +152,63 @@ export class ScriptQualityValidator {
         code: 'UNVERIFIED_FACTUAL_CLAIMS',
         severity: 'QUALITY_WARNING',
         message: `Contains ${data.factualClaims.length} factual claim(s) requiring human verification.`
+      });
+    }
+
+    // Phase E2: Advisory Editorial Lint Rules (QUALITY_WARNING only, never blocks or mutates)
+    const povWarning = detectNarratorPovWhiplash(data.segments);
+    if (povWarning) {
+      issues.push({
+        code: 'POV_WHIPLASH_WARNING',
+        severity: 'QUALITY_WARNING',
+        message: povWarning,
+        location: 'segments',
+      });
+    }
+
+    const fullWithTitleLower = `${data.title} ${fullText}`.normalize('NFC').toLowerCase();
+    const matchedTypos = SUSPECT_VIETNAMESE_TYPOS.filter((t) => fullWithTitleLower.includes(t));
+    if (matchedTypos.length > 0) {
+      issues.push({
+        code: 'SUSPECT_VIETNAMESE_TYPO_WARNING',
+        severity: 'QUALITY_WARNING',
+        message: `Possible Vietnamese typo/awkward phrasing detected: ${matchedTypos.join(', ')}.`,
+        location: data.title.toLowerCase().includes(matchedTypos[0]!) ? 'title' : 'segments',
+        affectedText: matchedTypos.join(', '),
+      });
+    }
+
+    const titleWordCount = countVietnameseWords(data.title);
+    if (titleWordCount > 8) {
+      issues.push({
+        code: 'HOOK_TITLE_TOO_LONG_WARNING',
+        severity: 'QUALITY_WARNING',
+        message: `Hook Title has ${titleWordCount} words (> 8 words recommended for 9:16 readability).`,
+        location: 'title',
+        affectedText: data.title,
+      });
+    }
+
+    const proseWithoutQuotes = `${data.title} ${data.segments.map((s) => stripQuotedDialogue(s.text)).join(' ')}`;
+    const loanMatch = proseWithoutQuotes.match(UNINTENDED_LOANWORD_REGEX);
+    if (loanMatch) {
+      issues.push({
+        code: 'UNINTENDED_LOANWORD_WARNING',
+        severity: 'QUALITY_WARNING',
+        message: `Detected out-of-context English loanword "${loanMatch[1]}" in Vietnamese narration/title.`,
+        location: UNINTENDED_LOANWORD_REGEX.test(data.title) ? 'title' : 'segments',
+        affectedText: loanMatch[1],
+      });
+    }
+
+    const endingSeg = data.segments.find((s) => s.purpose === 'ENDING');
+    if (endingSeg && CLICHE_ENDING_REGEX.test(endingSeg.text.normalize('NFC'))) {
+      issues.push({
+        code: 'CLICHE_ENDING_WARNING',
+        severity: 'QUALITY_WARNING',
+        message: 'Ending uses formulaic "là khi..." definition phrasing; consider a more evocative closing beat.',
+        location: `segments[${endingSeg.segmentIndex}] (ENDING)`,
+        affectedText: endingSeg.text,
       });
     }
 
