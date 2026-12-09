@@ -6,3 +6,7 @@ data/
 *.db-shm
 .env
 .env.local
+assets/jobs/
+assets/generated/
+assets/experiments/
+videos/
