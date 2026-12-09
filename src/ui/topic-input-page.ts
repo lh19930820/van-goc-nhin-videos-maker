@@ -6,6 +6,9 @@ export interface TopicJobSummary {
   errorMessage?: string | null;
   createdAt: string;
   latestVideoVersionId: string | null;
+  publishStatus?: string | null;
+  publishScheduledAt?: string | null;
+  publishError?: string | null;
 }
 
 export interface TopicInputPageViewModel {
@@ -29,22 +32,49 @@ export function renderTopicInputPageHtml(vm: TopicInputPageViewModel): string {
       ? vm.jobs
           .map(
             (j) => `
-          <div class="job-row" data-job-id="${escapeHtml(j.id)}">
+          <div
+            class="job-row"
+            data-job-id="${escapeHtml(j.id)}"
+            data-job-status="${escapeHtml(j.status)}"
+            data-has-video="${j.latestVideoVersionId ? '1' : '0'}"
+            data-publish-status="${escapeHtml(j.publishStatus ?? 'none')}"
+          >
             <div>
               <div class="job-topic">${escapeHtml(j.topic)}</div>
               <div class="job-meta">${escapeHtml(j.id)} · ${escapeHtml(j.status)} · ${escapeHtml(j.currentStage)}</div>
+              ${
+                j.publishStatus && j.publishStatus !== 'cancelled'
+                  ? j.publishStatus === 'published'
+                    ? `<div class="job-meta" style="color:#4ade80;font-weight:600;">Đã Publish · ${escapeHtml(j.publishScheduledAt ?? '')}</div>`
+                    : j.publishStatus === 'failed'
+                      ? `<div class="job-meta" style="color:#f87171;">Publish lỗi: ${escapeHtml(j.publishError ?? 'Failed')}</div>`
+                      : `<div class="job-meta" style="color:#fbbf24;font-weight:600;">Đang xếp lịch (${escapeHtml(j.publishStatus)}) · ${escapeHtml(j.publishScheduledAt ?? '')}</div>`
+                  : j.latestVideoVersionId
+                    ? `<div class="job-meta" style="color:#9ca3af;">Chưa Publish</div>`
+                    : ''
+              }
               ${j.errorMessage ? `<div class="job-meta" style="color:#f87171;">${escapeHtml(j.errorMessage)}</div>` : ''}
             </div>
             <div class="job-actions">
               ${
                 j.latestVideoVersionId
-                  ? `<a class="btn-download-sm" href="/media/download/${encodeURIComponent(j.latestVideoVersionId)}">Tải video</a>
+                  ? `${
+                      !j.publishStatus || j.publishStatus === 'cancelled'
+                        ? `<button type="button" class="btn-publish-sm" onclick="publishFromHistory('${escapeHtml(j.latestVideoVersionId)}', this)">Publish</button>`
+                        : ''
+                    }
+                     <a class="btn-download-sm" href="/media/download/${encodeURIComponent(j.latestVideoVersionId)}">Tải video</a>
                      <a class="btn-link" href="/review/${encodeURIComponent(j.latestVideoVersionId)}">Review</a>`
                   : ''
               }
               ${
                 j.status === 'FAILED'
                   ? `<button type="button" class="btn-retry" onclick="retryJob('${escapeHtml(j.id)}')">Retry</button>`
+                  : ''
+              }
+              ${
+                j.status === 'PENDING'
+                  ? `<button type="button" class="btn-retry" onclick="startPendingJob('${escapeHtml(j.id)}', this)">Start lại</button>`
                   : ''
               }
             </div>
@@ -112,7 +142,25 @@ export function renderTopicInputPageHtml(vm: TopicInputPageViewModel): string {
       background: var(--green); color: #fff; text-decoration: none; font-size: 12px;
       font-weight: 700; padding: 6px 10px; border-radius: 6px;
     }
+    .btn-publish-sm {
+      margin-top: 0; background: #2563eb; color: #fff; font-size: 12px;
+      font-weight: 700; padding: 6px 10px; border-radius: 6px;
+    }
     .btn-retry { margin-top: 0; padding: 6px 12px; font-size: 12px; background: #d97706; }
+    .btn-cancel-sm { margin-top: 0; padding: 5px 10px; font-size: 12px; background: #374151; color: #f3f4f6; }
+    .queue-active-box {
+      background: #101217; border: 1px solid #3b3f54; border-radius: 10px; padding: 14px; margin-top: 8px;
+    }
+    .progress-track {
+      width: 100%; height: 8px; background: #262938; border-radius: 999px; overflow: hidden; margin-top: 10px;
+    }
+    .progress-fill { height: 100%; background: var(--accent); transition: width 0.3s ease; }
+    .queue-item {
+      display: flex; justify-content: space-between; align-items: center; gap: 12px;
+      padding: 10px 12px; background: #101217; border: 1px solid var(--border); border-radius: 8px; margin-top: 8px;
+    }
+    .queue-pos { font-weight: 700; color: var(--accent); font-size: 13px; min-width: 24px; }
+    .queue-footer { margin-top: 12px; font-size: 12px; color: var(--muted); display: flex; justify-content: space-between; }
     .empty-msg { color: var(--muted); font-size: 13px; }
   </style>
 </head>
@@ -124,6 +172,17 @@ export function renderTopicInputPageHtml(vm: TopicInputPageViewModel): string {
 
   <main>
     <!-- BƯỚC 1: NHẬP CHỦ ĐỀ & CHỌN GIỌNG ĐỌC -->
+    <!-- HÀNG ĐỢI TẠO VIDEO (FIFO QUEUE) -->
+    <section id="jobQueueCard" class="card hidden">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+        <div class="step-badge" style="margin:0;">Tiến trình tạo video · Hàng đợi FIFO</div>
+        <span id="queueHeaderSummary" style="font-size:12px;color:var(--muted);"></span>
+      </div>
+      <div id="queueActiveContainer" style="margin-top:10px;"></div>
+      <div id="queueWaitingContainer" style="margin-top:12px;"></div>
+      <div id="queueFooter" class="queue-footer"></div>
+    </section>
+
     <section class="card">
       <div class="step-badge">Bước 1 · Nhập chủ đề &amp; Tạo kịch bản</div>
       <h2>Tạo Video Mới Từ Chủ Đề</h2>
@@ -188,9 +247,39 @@ export function renderTopicInputPageHtml(vm: TopicInputPageViewModel): string {
       </div>
     </section>
 
+    <!-- HÀNG ĐỢI TẠO VIDEO (FIFO QUEUE) -->
+    <section id="jobQueueCard" class="card hidden">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+        <div class="step-badge" style="margin:0;">Tiến trình tạo video · Hàng đợi FIFO</div>
+        <span id="queueHeaderSummary" style="font-size:12px;color:var(--muted);"></span>
+      </div>
+      <div id="queueActiveContainer" style="margin-top:10px;"></div>
+      <div id="queueWaitingContainer" style="margin-top:12px;"></div>
+      <div id="queueFooter" class="queue-footer"></div>
+    </section>
+
     <section class="card">
-      <h2>Lịch sử Job theo chủ đề</h2>
+      <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:12px;margin-bottom:12px;">
+        <h2 style="margin:0;">Lịch sử Job theo chủ đề</h2>
+        <div style="display:flex;align-items:center;gap:8px;">
+          <label for="historyStatusFilter" style="margin:0;font-size:12px;color:var(--muted);">Lọc trạng thái:</label>
+          <select id="historyStatusFilter" style="width:auto;padding:6px 10px;font-size:13px;">
+            <option value="all">Tất cả</option>
+            <option value="READY">Đã xong video</option>
+            <option value="UNPUBLISHED">Chưa Publish</option>
+            <option value="PUBLISHING">Đang xếp lịch Publish</option>
+            <option value="PUBLISHED">Đã Publish</option>
+            <option value="ACTIVE">Đang chạy / Chờ</option>
+            <option value="FAILED">Lỗi (FAILED)</option>
+          </select>
+        </div>
+      </div>
       <div id="jobHistory">${jobsHtml}</div>
+      <div id="historyPagination" style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-top:14px;padding-top:12px;border-top:1px solid var(--border);font-size:13px;color:var(--muted);">
+        <button id="histPrevBtn" type="button" class="btn-secondary" style="margin-top:0;padding:6px 12px;font-size:12px;">Trang trước</button>
+        <span id="histPageInfo">Trang 1 / 1</span>
+        <button id="histNextBtn" type="button" class="btn-secondary" style="margin-top:0;padding:6px 12px;font-size:12px;">Trang sau</button>
+      </div>
     </section>
   </main>
 
@@ -344,7 +433,10 @@ export function renderTopicInputPageHtml(vm: TopicInputPageViewModel): string {
           const res = await fetch('/api/drafts/' + encodeURIComponent(currentJobId) + '/produce', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ hookTitleText: hookInput.value.trim() }),
+            body: JSON.stringify({
+              hookTitleText: hookInput.value.trim(),
+              captionText: captionInput.value.trim(),
+            }),
           });
           const data = await res.json();
           if (!res.ok) {
@@ -354,14 +446,18 @@ export function renderTopicInputPageHtml(vm: TopicInputPageViewModel): string {
             rewriteBtn.disabled = false;
             return;
           }
-          draftStatus.textContent = 'Đã duyệt kịch bản! Đang chuyển sang Bước 2...';
+          draftStatus.textContent = 'Đã đưa vào hàng đợi sản xuất! Bạn có thể nhập tiếp chủ đề khác ở Bước 1.';
           step2Card.classList.remove('hidden');
           step2VideoWrap.classList.add('hidden');
           step2RetryBtn.classList.add('hidden');
-          step2Title.textContent = 'Đang sản xuất video...';
+          step2Title.textContent = 'Đang xếp hàng / sản xuất video...';
           step2Status.className = 'status';
-          step2Status.textContent = 'Pipeline đang chạy (chia cảnh, tạo hình, lồng tiếng, subtitle, render MP4)...';
-          step2Card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+          step2Status.textContent = 'Đã nhận yêu cầu! Xem tiến độ trực tiếp ở bảng Hàng đợi bên dưới.';
+          topicEl.value = '';
+          produceBtn.disabled = false;
+          rewriteBtn.disabled = false;
+          sessionStorage.removeItem(DRAFT_KEY);
+          if (typeof window.__refreshVideoQueue === 'function') window.__refreshVideoQueue();
           startPollingJobForStep2(currentJobId);
         } catch (err) {
           draftStatus.className = 'status error';
@@ -434,6 +530,113 @@ export function renderTopicInputPageHtml(vm: TopicInputPageViewModel): string {
       }
     })();
 
+    async function cancelQueuedJob(jobId, btnEl) {
+      if (btnEl) btnEl.disabled = true;
+      try {
+        const res = await fetch('/api/jobs/' + encodeURIComponent(jobId) + '/cancel', { method: 'POST' });
+        if (!res.ok) {
+          const d = await res.json().catch(() => ({}));
+          alert(d.error || 'Không thể hủy job');
+          if (btnEl) btnEl.disabled = false;
+          return;
+        }
+        if (typeof window.__refreshVideoQueue === 'function') window.__refreshVideoQueue();
+      } catch {
+        if (btnEl) btnEl.disabled = false;
+      }
+    }
+
+    (function initVideoQueuePanel() {
+      const card = document.getElementById('jobQueueCard');
+      const activeBox = document.getElementById('queueActiveContainer');
+      const waitingBox = document.getElementById('queueWaitingContainer');
+      const summaryEl = document.getElementById('queueHeaderSummary');
+      const footerEl = document.getElementById('queueFooter');
+      if (!card || !activeBox || !waitingBox) return;
+
+      function esc(s) {
+        return String(s || '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;');
+      }
+
+      async function refreshQueue() {
+        try {
+          const res = await fetch('/api/jobs/queue');
+          if (!res.ok) return;
+          const data = await res.json();
+          const active = data.activeJob;
+          const queued = data.queuedJobs || [];
+          const counts = data.counts || { processing: 0, queued: 0, total: 0 };
+
+          if (counts.total === 0) {
+            card.classList.add('hidden');
+            return;
+          }
+          card.classList.remove('hidden');
+          summaryEl.textContent = 'FIFO · Xử lý lần lượt';
+
+          if (active) {
+            const pctText =
+              typeof active.progressPercent === 'number'
+                ? active.progressPercent + '%'
+                : 'Đang xử lý...';
+            const barWidth =
+              typeof active.progressPercent === 'number' ? active.progressPercent : 0;
+            const detail = active.subDetail ? ' · ' + esc(active.subDetail) : '';
+            activeBox.innerHTML =
+              '<div style="font-size:12px;font-weight:700;color:var(--green);margin-bottom:4px;">● Đang hoạt động</div>' +
+              '<div class="queue-active-box">' +
+              '<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;">' +
+              '<div><div class="job-topic">' + esc(active.topic) + '</div>' +
+              '<div class="job-meta">' + esc(active.stepLabel) + detail + ' · Job #' + esc(active.shortId) + '</div></div>' +
+              '<div style="display:flex;align-items:center;gap:8px;">' +
+              '<span style="font-weight:700;color:var(--accent);font-size:14px;">' + pctText + '</span>' +
+              '<button type="button" class="btn-cancel-sm" onclick="cancelQueuedJob(\\'' + esc(active.id) + '\\', this)">Hủy</button>' +
+              '</div></div>' +
+              (typeof active.progressPercent === 'number'
+                ? '<div class="progress-track"><div class="progress-fill" style="width:' + barWidth + '%"></div></div>'
+                : '') +
+              '</div>';
+          } else {
+            activeBox.innerHTML = '<div class="empty-msg">Đang chuẩn bị nhận job tiếp theo...</div>';
+          }
+
+          if (queued.length > 0) {
+            waitingBox.innerHTML =
+              '<div style="font-size:12px;font-weight:700;color:var(--muted);margin-bottom:4px;">Hàng đợi (' + queued.length + ')</div>' +
+              queued
+                .map(
+                  (q) =>
+                    '<div class="queue-item">' +
+                    '<div style="display:flex;align-items:center;gap:10px;">' +
+                    '<span class="queue-pos">' + String(q.queuePosition).padStart(2, '0') + '</span>' +
+                    '<div><div class="job-topic">' + esc(q.topic) + '</div>' +
+                    '<div class="job-meta">Đang chờ (QUEUED) · Job #' + esc(q.shortId) + '</div></div>' +
+                    '</div>' +
+                    '<button type="button" class="btn-cancel-sm" onclick="cancelQueuedJob(\\'' + esc(q.id) + '\\', this)">Hủy</button>' +
+                    '</div>',
+                )
+                .join('');
+          } else {
+            waitingBox.innerHTML = '';
+          }
+
+          footerEl.innerHTML =
+            '<span>' + counts.processing + ' đang xử lý · ' + counts.queued + ' đang chờ</span>' +
+            '<span>' + counts.total + ' yêu cầu</span>';
+        } catch {
+          // ignore transient poll error
+        }
+      }
+
+      window.__refreshVideoQueue = refreshQueue;
+      refreshQueue();
+      setInterval(refreshQueue, 2500);
+    })();
+
     async function retryJob(jobId) {
       const res = await fetch('/api/jobs/' + encodeURIComponent(jobId) + '/retry', { method: 'POST' });
       if (res.ok) location.reload();
@@ -442,6 +645,117 @@ export function renderTopicInputPageHtml(vm: TopicInputPageViewModel): string {
         alert(data.error || 'Retry failed');
       }
     }
+
+    async function startPendingJob(jobId, btnEl) {
+      if (btnEl) {
+        btnEl.disabled = true;
+        btnEl.textContent = 'Đang chạy...';
+      }
+      try {
+        const res = await fetch('/api/jobs/' + encodeURIComponent(jobId) + '/start', { method: 'POST' });
+        if (res.ok) location.reload();
+        else {
+          const data = await res.json().catch(() => ({}));
+          alert(data.error || 'Start lại thất bại');
+          if (btnEl) {
+            btnEl.disabled = false;
+            btnEl.textContent = 'Start lại';
+          }
+        }
+      } catch (err) {
+        alert(err && err.message ? err.message : 'Start lại thất bại');
+        if (btnEl) {
+          btnEl.disabled = false;
+          btnEl.textContent = 'Start lại';
+        }
+      }
+    }
+
+    async function publishFromHistory(videoVersionId, btnEl) {
+      if (btnEl) btnEl.disabled = true;
+      try {
+        const res = await fetch('/api/publish/schedule', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ videoVersionId }),
+        });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          alert(data.error || 'Publish failed');
+          if (btnEl) btnEl.disabled = false;
+          return;
+        }
+        location.reload();
+      } catch (err) {
+        alert(err && err.message ? err.message : 'Publish failed');
+        if (btnEl) btnEl.disabled = false;
+      }
+    }
+    (function initHistoryFilterAndPagination() {
+      const PAGE_SIZE = 8;
+      const filterEl = document.getElementById('historyStatusFilter');
+      const prevBtn = document.getElementById('histPrevBtn');
+      const nextBtn = document.getElementById('histNextBtn');
+      const pageInfo = document.getElementById('histPageInfo');
+      const paginationEl = document.getElementById('historyPagination');
+      const allRows = Array.from(document.querySelectorAll('#jobHistory .job-row'));
+
+      if (!filterEl || allRows.length === 0) {
+        if (paginationEl) paginationEl.style.display = 'none';
+        return;
+      }
+
+      let currentPage = 1;
+
+      function matchesFilter(row, filterVal) {
+        const jobStatus = row.getAttribute('data-job-status') || '';
+        const hasVideo = row.getAttribute('data-has-video') === '1';
+        const pubStatus = row.getAttribute('data-publish-status') || 'none';
+        if (filterVal === 'all') return true;
+        if (filterVal === 'READY') return hasVideo;
+        if (filterVal === 'UNPUBLISHED') return hasVideo && (pubStatus === 'none' || pubStatus === 'cancelled');
+        if (filterVal === 'PUBLISHING') return pubStatus === 'pending' || pubStatus === 'uploading' || pubStatus === 'publishing';
+        if (filterVal === 'PUBLISHED') return pubStatus === 'published';
+        if (filterVal === 'ACTIVE') return jobStatus === 'PENDING' || jobStatus === 'RUNNING' || jobStatus === 'QC_RUNNING';
+        if (filterVal === 'FAILED') return jobStatus === 'FAILED' || pubStatus === 'failed';
+        return true;
+      }
+
+      function renderPage() {
+        const val = filterEl.value;
+        const matched = allRows.filter((r) => matchesFilter(r, val));
+        const totalPages = Math.max(1, Math.ceil(matched.length / PAGE_SIZE));
+        if (currentPage > totalPages) currentPage = totalPages;
+        const start = (currentPage - 1) * PAGE_SIZE;
+        const end = start + PAGE_SIZE;
+
+        for (const r of allRows) r.style.display = 'none';
+        matched.slice(start, end).forEach((r) => {
+          r.style.display = 'flex';
+        });
+
+        pageInfo.textContent = 'Trang ' + currentPage + ' / ' + totalPages + ' (' + matched.length + ' job)';
+        prevBtn.disabled = currentPage <= 1;
+        nextBtn.disabled = currentPage >= totalPages;
+      }
+
+      filterEl.addEventListener('change', () => {
+        currentPage = 1;
+        renderPage();
+      });
+      prevBtn.addEventListener('click', () => {
+        if (currentPage > 1) {
+          currentPage -= 1;
+          renderPage();
+        }
+      });
+      nextBtn.addEventListener('click', () => {
+        currentPage += 1;
+        renderPage();
+      });
+
+      renderPage();
+    })();
   </script>
 </body>
 </html>`;

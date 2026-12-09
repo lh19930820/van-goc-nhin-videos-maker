@@ -1,16 +1,20 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, asc, desc, eq } from 'drizzle-orm';
 import { randomUUID } from 'node:crypto';
-import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { createReadStream, existsSync, mkdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from 'node:fs';
 import { createServer, IncomingMessage, Server, ServerResponse } from 'node:http';
 import { dirname, join } from 'node:path';
 import { OpenAiCompatibleLlmAdapter } from '../adapters/llm-provider.js';
 import { AppDatabase, SqliteClient } from '../db/client.js';
-import { fanpageConfigs, reelJobs, videoVersions } from '../db/schema.js';
+import { fanpageConfigs, jobEventLogs, reelJobs, videoVersions } from '../db/schema.js';
+import { PIPELINE_STAGE_ORDER } from '../domain/pipeline-stages.js';
+import { MetaGraphReelsPublisher, MetaReelsPublisher } from '../adapters/meta-reels-publisher.js';
 import { CaptionService } from '../services/caption-service.js';
 import { HookTitleService } from '../services/hook-title-service.js';
 import { HumanReviewService } from '../services/human-review-service.js';
 import { JobService } from '../services/job-service.js';
 import { PipelineWorker } from '../services/pipeline-worker.js';
+import { PublishQueueService } from '../services/publish-queue-service.js';
+import { PublishWorker } from '../services/publish-worker.js';
 import { ScriptService } from '../services/script-service.js';
 import { renderReviewDashboardHtml, ReviewDashboardViewModel } from './review-dashboard.js';
 import { renderTopicInputPageHtml, TopicInputPageViewModel } from './topic-input-page.js';
@@ -21,9 +25,41 @@ export interface ReviewServerAssets {
   subtitlePath?: string;
 }
 
+function mapStageToVietnameseStep(stage: string): { stepNumber: number; label: string } {
+  switch (stage) {
+    case 'TOPIC_INPUT':
+      return { stepNumber: 1, label: '1. Phân tích chủ đề' };
+    case 'SCRIPT_GENERATION':
+      return { stepNumber: 2, label: '2. Tạo kịch bản' };
+    case 'SCRIPT_QUALITY_VALIDATION':
+    case 'HOOK_TITLE_GENERATION':
+      return { stepNumber: 3, label: '3. Editorial Review / QA' };
+    case 'NARRATION_GENERATION':
+    case 'SPEECH_ALIGNMENT':
+    case 'ALIGNMENT_QUALITY_VALIDATION':
+      return { stepNumber: 4, label: '4. Tạo giọng đọc' };
+    case 'STORYBOARD_GENERATION':
+    case 'VISUAL_ASSET_GENERATION':
+    case 'CHARACTER_ANIMATION':
+      return { stepNumber: 5, label: '5. Tạo hình ảnh' };
+    case 'SUBTITLE_GENERATION':
+    case 'SCENE_ASSEMBLY':
+    case 'AUDIO_MIXING':
+    case 'FINAL_RENDER':
+      return { stepNumber: 6, label: '6. Dựng video' };
+    case 'FINAL_QC':
+    case 'COVER_GENERATION':
+    case 'PENDING_REVIEW':
+      return { stepNumber: 7, label: '7. Kiểm tra và hoàn tất' };
+    default:
+      return { stepNumber: 1, label: stage };
+  }
+}
+
 export class ReviewDashboardServer {
   private readonly reviewSvc: HumanReviewService;
   private readonly jobSvc: JobService;
+  private readonly publishQueueSvc: PublishQueueService;
   private server: Server | null = null;
 
   constructor(
@@ -31,9 +67,12 @@ export class ReviewDashboardServer {
     private readonly sqlite: SqliteClient,
     private readonly assetsByVersion: Map<string, ReviewServerAssets> = new Map(),
     private readonly pipelineWorker?: PipelineWorker,
+    metaPublisher: MetaReelsPublisher = new MetaGraphReelsPublisher(),
+    private readonly publishWorker?: PublishWorker,
   ) {
     this.reviewSvc = new HumanReviewService(db, sqlite);
     this.jobSvc = new JobService(db, sqlite);
+    this.publishQueueSvc = new PublishQueueService(db, sqlite, metaPublisher);
   }
 
   private buildTopicPageViewModel(): TopicInputPageViewModel {
@@ -47,6 +86,7 @@ export class ReviewDashboardServer {
         .orderBy(desc(videoVersions.assemblyVersion))
         .limit(1)
         .get();
+      const pub = latestVv ? this.publishQueueSvc.getByVideoVersionId(latestVv.id) : null;
       return {
         id: j.id,
         topic: j.topic,
@@ -55,6 +95,9 @@ export class ReviewDashboardServer {
         errorMessage: j.errorMessage ?? null,
         createdAt: j.createdAt,
         latestVideoVersionId: latestVv?.id ?? null,
+        publishStatus: pub?.status ?? null,
+        publishScheduledAt: pub?.scheduledLocalDisplay ?? null,
+        publishError: pub?.lastError ?? null,
       };
     });
     return {
@@ -143,6 +186,8 @@ export class ReviewDashboardServer {
       hasCover,
       coverVideoVersionId,
       coverMatchesVideoVersion: hasCover && (coverVideoVersionId === null || coverVideoVersionId === vv.id),
+      publishItem: this.publishQueueSvc.getByVideoVersionId(vv.id),
+      publishQueue: this.publishQueueSvc.listQueue(),
       history: pkg.reviewHistory.map((h) => ({
         videoVersionId: h.videoVersionId,
         reviewStatus: h.reviewStatus,
@@ -161,12 +206,158 @@ export class ReviewDashboardServer {
     return JSON.parse(Buffer.concat(chunks).toString('utf-8'));
   }
 
+  getVideoQueueStatus() {
+    const runningJobs = this.db
+      .select()
+      .from(reelJobs)
+      .where(eq(reelJobs.status, 'RUNNING'))
+      .orderBy(asc(reelJobs.createdAt))
+      .all();
+
+    const pendingJobs = this.db
+      .select()
+      .from(reelJobs)
+      .where(eq(reelJobs.status, 'PENDING'))
+      .orderBy(asc(reelJobs.createdAt))
+      .all()
+      .filter((j) => j.lockedBy !== 'DRAFT_PREVIEW');
+
+    const outBase = this.pipelineWorker?.getOutputBaseDir() ?? join(process.cwd(), 'assets', 'jobs');
+    const totalStages = PIPELINE_STAGE_ORDER.length;
+
+    const active = runningJobs[0] ?? null;
+    let activeJob: {
+      id: string;
+      shortId: string;
+      topic: string;
+      status: 'PROCESSING';
+      currentStage: string;
+      stepNumber: number;
+      stepLabel: string;
+      progressPercent: number | null;
+      subDetail: string | null;
+      createdAt: string;
+      updatedAt: string;
+    } | null = null;
+
+    if (active) {
+      const stepInfo = mapStageToVietnameseStep(active.currentStage);
+      let progressPercent: number | null = null;
+      let subDetail: string | null = null;
+
+      const cpPath = join(outBase, active.id, 'pipeline-checkpoint.json');
+      if (existsSync(cpPath)) {
+        try {
+          const cp = JSON.parse(readFileSync(cpPath, 'utf-8')) as {
+            completedStages?: string[];
+            storyboard?: { scenes?: unknown[] };
+          };
+          const completedCount = Array.isArray(cp.completedStages) ? cp.completedStages.length : 0;
+          let subFrac = 0;
+          if (active.currentStage === 'VISUAL_ASSET_GENERATION' && Array.isArray(cp.storyboard?.scenes)) {
+            const totalScenes = cp.storyboard.scenes.length;
+            if (totalScenes > 0) {
+              const imgEvents = this.db
+                .select({ id: jobEventLogs.id })
+                .from(jobEventLogs)
+                .where(and(eq(jobEventLogs.jobId, active.id), eq(jobEventLogs.stage, 'IMAGE_GENERATION')))
+                .all();
+              const doneImgs = Math.min(totalScenes, imgEvents.length);
+              subFrac = doneImgs / totalScenes;
+              subDetail = `Ảnh ${doneImgs}/${totalScenes}`;
+            }
+          }
+          if (completedCount > 0 || subFrac > 0) {
+            progressPercent = Math.min(99, Math.round(((completedCount + subFrac) / totalStages) * 100));
+          }
+        } catch {
+          // Ignore malformed checkpoint file
+        }
+      }
+
+      activeJob = {
+        id: active.id,
+        shortId: active.id.slice(0, 6).toUpperCase(),
+        topic: active.topic,
+        status: 'PROCESSING',
+        currentStage: active.currentStage,
+        stepNumber: stepInfo.stepNumber,
+        stepLabel: stepInfo.label,
+        progressPercent,
+        subDetail,
+        createdAt: active.createdAt,
+        updatedAt: active.updatedAt,
+      };
+    }
+
+    const startPos = activeJob ? 2 : 1;
+    const queuedJobs = pendingJobs.map((j, idx) => ({
+      id: j.id,
+      shortId: j.id.slice(0, 6).toUpperCase(),
+      topic: j.topic,
+      status: 'QUEUED' as const,
+      queuePosition: startPos + idx,
+      currentStage: j.currentStage,
+      createdAt: j.createdAt,
+    }));
+
+    return {
+      activeJob,
+      queuedJobs,
+      counts: {
+        processing: activeJob ? 1 : 0,
+        queued: queuedJobs.length,
+        total: (activeJob ? 1 : 0) + queuedJobs.length,
+      },
+    };
+  }
+
   public async dispatch(req: IncomingMessage, res: ServerResponse): Promise<void> {
     await this.handleRequest(req, res);
   }
 
   private handleRequest = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
     const url = (req.url ?? '/').split('?')[0]!;
+
+    if (req.method === 'GET' && url === '/api/publish/queue') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ queue: this.publishQueueSvc.listQueue() }));
+      return;
+    }
+
+    if (req.method === 'POST' && url === '/api/publish/schedule') {
+      try {
+        const body = (await this.readJsonBody(req)) as Record<string, unknown>;
+        const videoVersionId = typeof body['videoVersionId'] === 'string' ? body['videoVersionId'].trim() : '';
+        if (!videoVersionId) {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: 'videoVersionId is required' }));
+          return;
+        }
+        const caption = typeof body['caption'] === 'string' ? body['caption'] : undefined;
+        const result = this.publishQueueSvc.schedulePublish({ videoVersionId, caption });
+        void this.publishWorker?.processDueJobs();
+        res.writeHead(result.deduplicated ? 200 : 201, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify(result));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: (err as Error).message }));
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && url.startsWith('/api/publish/') && url.endsWith('/cancel')) {
+      const queueId = decodeURIComponent(url.slice('/api/publish/'.length, url.length - '/cancel'.length));
+      try {
+        const item = this.publishQueueSvc.cancelPublish(queueId);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ item }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: (err as Error).message }));
+      }
+      return;
+    }
 
     if (req.method === 'GET' && url === '/') {
       const vm = this.buildTopicPageViewModel();
@@ -381,6 +572,10 @@ export class ReviewDashboardServer {
           typeof body['hookTitleText'] === 'string' && body['hookTitleText'].trim().length >= 3
             ? body['hookTitleText'].trim()
             : undefined;
+        const captionOverride =
+          typeof body['captionText'] === 'string' && body['captionText'].trim().length >= 3
+            ? body['captionText'].trim()
+            : undefined;
 
         const outBase = this.pipelineWorker?.getOutputBaseDir() ?? join(process.cwd(), 'assets', 'jobs');
         const cpPath = join(outBase, jobId, 'pipeline-checkpoint.json');
@@ -389,6 +584,7 @@ export class ReviewDashboardServer {
             completedStages?: string[];
             scriptVersionId?: string;
             hookTitle?: Record<string, unknown>;
+            captionText?: string;
           };
           if (cp.scriptVersionId) {
             const llm = this.pipelineWorker?.getLlmProvider() ?? new OpenAiCompatibleLlmAdapter();
@@ -402,6 +598,9 @@ export class ReviewDashboardServer {
               lineCount: hookTitleOverride.length > 19 ? 2 : 1,
               position: { x: 540, y: 450 },
             };
+          }
+          if (captionOverride) {
+            cp.captionText = captionOverride;
           }
           cp.completedStages = [
             'TOPIC_INPUT',
@@ -423,6 +622,25 @@ export class ReviewDashboardServer {
         res.end(JSON.stringify({ jobId, status: 'PENDING' }));
       } catch (err) {
         res.writeHead(500, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: (err as Error).message }));
+      }
+      return;
+    }
+
+    if (req.method === 'GET' && url === '/api/jobs/queue') {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify(this.getVideoQueueStatus()));
+      return;
+    }
+
+    if (req.method === 'POST' && url.startsWith('/api/jobs/') && url.endsWith('/cancel')) {
+      const jobId = decodeURIComponent(url.slice('/api/jobs/'.length, url.length - '/cancel'.length));
+      try {
+        const cancelled = this.jobSvc.cancelJob(jobId);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, cancelled }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: (err as Error).message }));
       }
       return;
@@ -481,6 +699,48 @@ export class ReviewDashboardServer {
         this.pipelineWorker?.trigger();
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ job: retried, topicSnapshot: this.jobSvc.getTopicSnapshot(jobId) }));
+      } catch (err) {
+        res.writeHead(400, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: (err as Error).message }));
+      }
+      return;
+    }
+
+    if (req.method === 'POST' && url.startsWith('/api/jobs/') && url.endsWith('/start')) {
+      const jobId = decodeURIComponent(url.slice('/api/jobs/'.length, url.length - '/start'.length));
+      try {
+        const job = this.db.select().from(reelJobs).where(eq(reelJobs.id, jobId)).get();
+        if (!job) {
+          res.writeHead(404, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: `Job not found: ${jobId}` }));
+          return;
+        }
+        if (job.status !== 'PENDING') {
+          res.writeHead(400, { 'Content-Type': 'application/json' });
+          res.end(JSON.stringify({ error: `Chỉ có thể Start lại job ở trạng thái PENDING (hiện tại: ${job.status})` }));
+          return;
+        }
+        const outBase = this.pipelineWorker?.getOutputBaseDir() ?? join(process.cwd(), 'assets', 'jobs');
+        const cpPath = join(outBase, jobId, 'pipeline-checkpoint.json');
+        if (existsSync(cpPath)) {
+          unlinkSync(cpPath);
+        }
+        const now = new Date().toISOString();
+        this.db
+          .update(reelJobs)
+          .set({
+            currentStage: 'TOPIC_INPUT',
+            lockedBy: null,
+            heartbeatAt: null,
+            errorMessage: null,
+            updatedAt: now,
+          })
+          .where(eq(reelJobs.id, jobId))
+          .run();
+        const updated = this.db.select().from(reelJobs).where(eq(reelJobs.id, jobId)).get()!;
+        this.pipelineWorker?.trigger();
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, job: updated }));
       } catch (err) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: (err as Error).message }));

@@ -1,3 +1,5 @@
+import { PublishQueueItemView } from '../services/publish-queue-service.js';
+
 export interface ReviewDashboardViewModel {
   videoVersionId: string;
   jobId: string;
@@ -20,6 +22,8 @@ export interface ReviewDashboardViewModel {
   hasCover: boolean;
   coverVideoVersionId?: string | null;
   coverMatchesVideoVersion?: boolean;
+  publishItem?: PublishQueueItemView | null;
+  publishQueue?: PublishQueueItemView[];
   history: Array<{
     videoVersionId: string;
     reviewStatus: string;
@@ -226,6 +230,48 @@ export function renderReviewDashboardHtml(vm: ReviewDashboardViewModel): string 
       </div>
 
       <div class="card">
+        <h2>Facebook Reels Publishing (FIFO · Asia/Ho_Chi_Minh)</h2>
+        ${
+          vm.publishItem && vm.publishItem.status !== 'cancelled'
+            ? `<div class="meta-row"><span>Status</span><strong>${escapeHtml(vm.publishItem.status.toUpperCase())}</strong></div>
+               <div class="meta-row"><span>Scheduled Slot</span><span>${escapeHtml(vm.publishItem.scheduledLocalDisplay)}</span></div>
+               <div class="meta-row"><span>Queue Position</span><span>${vm.publishItem.queuePosition ?? '—'}</span></div>
+               ${vm.publishItem.facebookPostId ? `<div class="meta-row"><span>Facebook Post ID</span><code>${escapeHtml(vm.publishItem.facebookPostId)}</code></div>` : ''}
+               ${vm.publishItem.lastError ? `<div style="margin-top:8px;color:#f87171;font-size:13px;">Error: ${escapeHtml(vm.publishItem.lastError)}</div>` : ''}`
+            : `<div style="font-size:13px;color:var(--muted);margin-bottom:10px;">Chưa xếp lịch đăng. Bấm <strong>Publish</strong> để hệ thống tự động xếp vào khung giờ trống tiếp theo (07:00, 10:45, 19:00).</div>`
+        }
+        <div class="actions">
+          <button
+            id="publishBtn"
+            type="button"
+            class="btn-approve"
+            ${vm.publishItem && vm.publishItem.status !== 'cancelled' ? 'disabled' : ''}
+            onclick="schedulePublish()"
+          >${vm.publishItem && vm.publishItem.status !== 'cancelled' ? 'Scheduled / Published' : 'Publish'}</button>
+        </div>
+        <div id="publishStatusMsg" style="margin-top:10px;font-size:13px;"></div>
+      </div>
+
+      <div class="card">
+        <h2>Publish Queue</h2>
+        ${
+          vm.publishQueue && vm.publishQueue.length > 0
+            ? vm.publishQueue
+                .map(
+                  (q) =>
+                    `<div class="meta-row" style="flex-direction:column;align-items:flex-start;gap:4px;">
+                      <div><strong>#${q.queuePosition ?? '-'} · ${escapeHtml(q.status.toUpperCase())}</strong> · ${escapeHtml(q.scheduledLocalDisplay)}</div>
+                      <div style="font-size:12px;color:var(--muted);">Video: <a style="color:var(--amber);" href="/review/${encodeURIComponent(q.videoVersionId)}">${escapeHtml(q.videoVersionId)}</a></div>
+                      <div style="font-size:12px;color:#d1d5db;">${escapeHtml(q.caption.slice(0, 120))}${q.caption.length > 120 ? '...' : ''}</div>
+                      ${q.lastError ? `<div style="font-size:12px;color:#f87171;">${escapeHtml(q.lastError)}</div>` : ''}
+                    </div>`,
+                )
+                .join('')
+            : `<div style="font-size:13px;color:var(--muted);">Chưa có video nào trong hàng đợi đăng bài.</div>`
+        }
+      </div>
+
+      <div class="card">
         <h2>Version & Review History</h2>
         ${vm.history.map((h) => `<div class="meta-row"><span>${escapeHtml(h.videoVersionId)} (${escapeHtml(h.reviewStatus)})</span><span>${escapeHtml(h.feedback ?? h.reviewerId ?? 'Pending')}</span></div>`).join('')}
       </div>
@@ -266,6 +312,34 @@ export function renderReviewDashboardHtml(vm: ReviewDashboardViewModel): string 
       const data = await res.json();
       document.getElementById('statusMsg').textContent = res.ok ? 'Saved: ' + data.reviewStatus : 'Error: ' + (data.error || res.status);
       if (res.ok) location.reload();
+    }
+
+    async function schedulePublish() {
+      const btn = document.getElementById('publishBtn');
+      const msg = document.getElementById('publishStatusMsg');
+      btn.disabled = true;
+      msg.textContent = 'Đang xếp lịch đăng Facebook Reels...';
+      try {
+        const res = await fetch('/api/publish/schedule', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ videoVersionId: '${escapeHtml(vm.videoVersionId)}' })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          msg.style.color = '#f87171';
+          msg.textContent = 'Lỗi: ' + (data.error || res.status);
+          btn.disabled = false;
+          return;
+        }
+        msg.style.color = '#4ade80';
+        msg.textContent = 'Đã xếp lịch: ' + data.item.scheduledLocalDisplay;
+        location.reload();
+      } catch (err) {
+        msg.style.color = '#f87171';
+        msg.textContent = 'Lỗi kết nối: ' + (err && err.message ? err.message : String(err));
+        btn.disabled = false;
+      }
     }
   </script>
 </body>
