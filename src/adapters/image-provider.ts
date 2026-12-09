@@ -66,7 +66,7 @@ export function clampCloudflarePrompt(prompt: string, maxChars = MAX_CLOUDFLARE_
   const normalized = prompt.replace(/\s+/g, ' ').trim();
   if (normalized.length <= maxChars) return normalized;
 
-  const tailRule = ' No text, no subtitles, no watermark, 16:9 widescreen.';
+  const tailRule = ' Generous headroom above head, never crop top of head. No text, no subtitles, no watermark, 16:9 widescreen.';
   const budget = maxChars - tailRule.length;
   if (budget <= 100) {
     return normalized.slice(0, maxChars).trim();

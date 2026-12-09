@@ -71,19 +71,26 @@ export class ImagePromptBuilder {
             : `Main subject: ${character.name} (${character.styleSummary}).`;
       }
 
+      const sem = scene.semanticAnalysis;
+      const semanticLine = sem
+        ? `Semantic Intent & Mood: ${sem.coreMeaning} (${sem.emotionalTone})${sem.visualMetaphor ? `; Visual Metaphor: ${sem.visualMetaphor}` : ''}.`
+        : '';
+
       const parts = [
         `[${this.promptVersion}]`,
         `Visual Style: ${style}.`,
+        `Framing Safety: 16:9 widescreen, full head with generous headroom above head (never crop top of head), centered subject safe for 9:16 crop.`,
         characterBlock,
-        `Action & Narrative Moment: ${scene.visualDescription}.`,
+        semanticLine,
+        `Visual Story & Action: ${scene.visualDescription}.`,
         noCharNeeded ? '' : `Expression & Body Language: ${scene.characterExpression}.`,
-        `Environment & Objects: ${scene.backgroundDescription}.`,
+        `Environment & Key Props: ${scene.backgroundDescription}.`,
         `Camera & Framing: ${scene.cameraDirection}.`,
         `Lighting & Atmosphere: ${scene.lightingDescription}.`,
         `Scene Integration: unified single illustration, matching light & color temperature, contact shadows, grounded perspective, no cutout edges, no stickman.`,
         `Continuity: ${scene.continuityNotes}.`,
         options.promptFix ? `Correction Focus: ${options.promptFix}.` : '',
-        `Rules: 16:9 widescreen, consistent identity, medium/wide framing with full head and generous headroom above head (never crop top of head), centered subject safe for 9:16 crop, no text, no subtitles, no watermark.`,
+        `Rules: no text, no subtitles, no watermark.`,
       ].filter(Boolean);
 
       return {
