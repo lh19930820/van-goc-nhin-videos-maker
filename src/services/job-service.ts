@@ -1,12 +1,19 @@
 import { randomUUID } from 'node:crypto';
-import { and, asc, eq, isNull, lt, sql } from 'drizzle-orm';
+import { and, asc, eq, inArray, isNull, lt, sql } from 'drizzle-orm';
 import type { AppDatabase, SqliteClient } from '../db/client.js';
 import {
+  approvalRecords,
+  audioAssets,
   fanpageConfigs,
+  humanReviewRecords,
   jobEventLogs,
+  publishQueue,
+  qcReports,
   reelJobs,
   sceneAttempts,
-  sceneRecords
+  sceneRecords,
+  scriptVersions,
+  videoVersions
 } from '../db/schema.js';
 import {
   CreateReelJobInput,
@@ -106,6 +113,7 @@ export class JobService {
         musicPolicy: JSON.parse(fanpage.musicPolicyJson),
         topicSnapshot: {
           topic: input.topic,
+          context: input.context,
           referenceMaterial: input.referenceMaterial ?? null,
           targetDurationSeconds: input.targetDurationSeconds,
           tone: input.tone ?? 'thoughtful-empathetic',
@@ -309,6 +317,7 @@ export class JobService {
 
   getTopicSnapshot(jobId: string): {
     topic: string;
+    context?: string;
     referenceMaterial: string | null;
     targetDurationSeconds?: number;
     tone: string;
@@ -323,6 +332,7 @@ export class JobService {
       const parsed = JSON.parse(job.configSnapshotJson) as {
         topicSnapshot?: {
           topic?: string;
+          context?: string;
           referenceMaterial?: string | null;
           targetDurationSeconds?: number;
           tone?: string;
@@ -335,6 +345,7 @@ export class JobService {
       if (parsed.topicSnapshot?.topic) {
         return {
           topic: parsed.topicSnapshot.topic,
+          context: parsed.topicSnapshot.context,
           referenceMaterial: parsed.topicSnapshot.referenceMaterial ?? job.referenceMaterial ?? null,
           targetDurationSeconds: parsed.topicSnapshot.targetDurationSeconds,
           tone: parsed.topicSnapshot.tone ?? 'thoughtful-empathetic',
@@ -446,6 +457,52 @@ export class JobService {
         attemptNumber,
         invalidation: computeInvalidationOnSceneRetry()
       };
+    } catch (err) {
+      try {
+        this.sqlite.exec('ROLLBACK');
+      } catch {
+        // ignore
+      }
+      throw err;
+    }
+  }
+
+  deleteJob(jobId: string): { deleted: boolean; jobId: string } {
+    this.sqlite.exec('BEGIN IMMEDIATE');
+    try {
+      const job = this.db.select().from(reelJobs).where(eq(reelJobs.id, jobId)).get();
+      if (!job) {
+        this.sqlite.exec('ROLLBACK');
+        throw new Error(`Job not found: ${jobId}`);
+      }
+      if (job.status === 'RUNNING' || job.status === 'QC_RUNNING') {
+        this.sqlite.exec('ROLLBACK');
+        throw new Error(`Không thể xóa job đang chạy (${job.status}). Hãy hủy job trước.`);
+      }
+
+      this.db.delete(publishQueue).where(eq(publishQueue.jobId, jobId)).run();
+      this.db.delete(humanReviewRecords).where(eq(humanReviewRecords.jobId, jobId)).run();
+      this.db.delete(approvalRecords).where(eq(approvalRecords.jobId, jobId)).run();
+
+      const sceneRows = this.db
+        .select({ id: sceneRecords.id })
+        .from(sceneRecords)
+        .where(eq(sceneRecords.jobId, jobId))
+        .all();
+      const sceneIds = sceneRows.map((s) => s.id);
+      if (sceneIds.length > 0) {
+        this.db.delete(sceneAttempts).where(inArray(sceneAttempts.sceneId, sceneIds)).run();
+      }
+      this.db.delete(sceneRecords).where(eq(sceneRecords.jobId, jobId)).run();
+      this.db.delete(videoVersions).where(eq(videoVersions.jobId, jobId)).run();
+      this.db.delete(qcReports).where(eq(qcReports.jobId, jobId)).run();
+      this.db.delete(audioAssets).where(eq(audioAssets.jobId, jobId)).run();
+      this.db.delete(scriptVersions).where(eq(scriptVersions.jobId, jobId)).run();
+      this.db.delete(jobEventLogs).where(eq(jobEventLogs.jobId, jobId)).run();
+      this.db.delete(reelJobs).where(eq(reelJobs.id, jobId)).run();
+
+      this.sqlite.exec('COMMIT');
+      return { deleted: true, jobId };
     } catch (err) {
       try {
         this.sqlite.exec('ROLLBACK');

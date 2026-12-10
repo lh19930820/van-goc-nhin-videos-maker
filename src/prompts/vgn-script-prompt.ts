@@ -36,7 +36,7 @@ export function buildVgnScriptPrompt(input: TopicInput): string {
     `- CẤM chêm từ tiếng Anh lạc quẻ hoặc dịch máy lặp nghĩa (ví dụ: "cape và áo choàng"). 100% tiếng Việt nói tự nhiên.`,
     `- Dùng tiếng Việt nói tự nhiên, câu ngắn gọn rõ ý; chỉ dùng "..." khi thực sự cần khoảng lặng cảm xúc (không lạm dụng mọi câu).`,
     `- Tránh các cụm sáo rỗng & kết khẩu hiệu ("Cuộc sống luôn...", "Hãy trân trọng...", "Sau tất cả...", "Sức mạnh lớn nhất của sự tử tế...").`,
-    `- Thời lượng do chính câu chuyện quyết định (ước lượng ~3.8 âm tiết tiếng Việt/giây), KHÔNG nhồi chữ thừa để kéo dài, KHÔNG cắt cụt ý làm mất mạch truyện.`,
+    `- Thời lượng thực tế linh hoạt theo câu chuyện, mục tiêu **28–40 giây** (tương ứng khoảng **120–170 từ** tiếng Việt tự nhiên ở tốc độ đọc AI thực tế **~4.2 từ/giây**). Hãy phát triển đủ nhịp kể chuyện (bối cảnh/thói quen -> va chạm/tình huống đẩy mâu thuẫn -> bước ngoặt/nhận ra -> dư vị kết, thường **5–7 segments**); tuyệt đối KHÔNG nhồi chữ sáo rỗng, chỉ mở rộng bằng hành động, lời thoại ngắn và chi tiết đời thực.`,
     `- Chia số lượng segments linh hoạt theo mạch truyện (ít nhất 2 segments; mỗi segment gắn được với 1 hành động/khoảnh khắc hình ảnh rõ ràng).`,
     `- Câu kết ("ending"): Để lại góc nhìn mới, suy ngẫm lắng đọng hoặc câu hỏi thực tế; KHÔNG ép CTA hô hào hay dạy đời.`,
     `- Không bịa đặt số liệu, nghiên cứu hay trích dẫn giả; câu chuyện minh họa phải giữ tính chân thực và tôn trọng nhiều hoàn cảnh khác nhau.`,
@@ -49,7 +49,8 @@ export function buildVgnScriptPrompt(input: TopicInput): string {
   ];
 
   if (input.targetDurationSeconds !== undefined) {
-    lines.push(`Thời lượng tham khảo từ người dùng: ~${input.targetDurationSeconds}s (ưu tiên nhịp nói tự nhiên, không nhồi chữ hay cắt gọt vô lý).`);
+    const effectiveMin = Math.max(24, input.targetDurationSeconds);
+    lines.push(`Thời lượng tham khảo từ người dùng: ~${effectiveMin}s (tối thiểu 24s, ưu tiên nhịp nói tự nhiên, phát triển đủ chiều sâu câu chuyện).`);
   }
   if (input.coreMessage) lines.push(`Thông điệp cốt lõi: ${input.coreMessage}`);
   if (input.context) lines.push(`Bối cảnh tham khảo: ${input.context}`);
@@ -67,8 +68,8 @@ export function buildVgnScriptPrompt(input: TopicInput): string {
     `  "hook": "câu mở đầu chính xác ở segment 0",`,
     `  "body": "phần thân tóm tắt mạch truyện",`,
     `  "ending": "câu kết sâu sắc chính xác ở segment cuối",`,
-    `  "estimatedDurationSeconds": ${input.targetDurationSeconds ?? 30},`,
-    `  "totalWordCount": 95,`,
+    `  "estimatedDurationSeconds": ${input.targetDurationSeconds ?? 34},`,
+    `  "totalWordCount": 140,`,
     `  "language": "vi",`,
     `  "tone": "${input.tone}",`,
     `  "editorialStyle": "DEEP_THOUGHT | EMOTIONAL | SURPRISING",`,
@@ -111,18 +112,18 @@ export function buildVgnEditorialReviewPrompt(
   const lintSection =
     lintIssues.length > 0
       ? [
-          ``,
-          `Cảnh báo từ Automated Lint (chỉ mang tính tham khảo — hãy tự đánh giá):`,
-          ...lintIssues.map((iss, idx) => {
-            const loc = iss.location ? ` | vị trí: ${iss.location}` : '';
-            const aff = iss.affectedText ? ` | đoạn liên quan: "${iss.affectedText}"` : '';
-            return `${idx + 1}. [${iss.code}] ${iss.message}${loc}${aff}`;
-          }),
-          `Hướng dẫn xử lý cảnh báo:`,
-          `- Tự đánh giá từng cảnh báo xem đó là lỗi thực sự (như sai chính tả, nhảy ngôi kể vô ý, từ tiếng Anh lạc quẻ, Title quá dài) hay lựa chọn sáng tạo có chủ đích.`,
-          `- KHÔNG mù quáng làm theo heuristic nếu câu văn hiện tại hoàn toàn tự nhiên và có chủ đích nghệ thuật.`,
-          `- Nếu là lỗi thực sự, hãy sửa tối thiểu và giữ nguyên tinh thần câu chuyện (đặt needsRewrite: true nếu cần sửa).`,
-        ]
+        ``,
+        `Cảnh báo từ Automated Lint (chỉ mang tính tham khảo — hãy tự đánh giá):`,
+        ...lintIssues.map((iss, idx) => {
+          const loc = iss.location ? ` | vị trí: ${iss.location}` : '';
+          const aff = iss.affectedText ? ` | đoạn liên quan: "${iss.affectedText}"` : '';
+          return `${idx + 1}. [${iss.code}] ${iss.message}${loc}${aff}`;
+        }),
+        `Hướng dẫn xử lý cảnh báo:`,
+        `- Tự đánh giá từng cảnh báo xem đó là lỗi thực sự (như sai chính tả, nhảy ngôi kể vô ý, từ tiếng Anh lạc quẻ, Title quá dài) hay lựa chọn sáng tạo có chủ đích.`,
+        `- KHÔNG mù quáng làm theo heuristic nếu câu văn hiện tại hoàn toàn tự nhiên và có chủ đích nghệ thuật.`,
+        `- Nếu là lỗi thực sự, hãy sửa tối thiểu và giữ nguyên tinh thần câu chuyện (đặt needsRewrite: true nếu cần sửa).`,
+      ]
       : [];
 
   return [
@@ -151,6 +152,7 @@ export function buildVgnEditorialReviewPrompt(
     `- Từ ngữ, giới từ, chính tả và cách diễn đạt tiếng Việt có tự nhiên, đúng chuẩn khi đọc thành tiếng không?`,
     `- Có mâu thuẫn về nhân vật, số tiền, thời gian, hành động hoặc tình tiết giữa các đoạn không?`,
     `- Ngôi kể có nhất quán xuyên suốt (không nhảy lẫn lộn giữa "bạn", tên riêng ngôi 3, và "ta") không?`,
+    `- Câu chuyện và độ dài có đạt tầm 28–40 giây thực tế (~120–170 từ, tốc độ ~4.2 từ/giây) tùy theo chiều sâu câu chuyện không (tránh bị cụt ý dưới 115 từ, không nhồi chữ thừa)?`,
     `- Turning Point (nếu có) có được thể hiện qua diễn biến/chi tiết cụ thể thay vì nêu luận điểm suông không?`,
     `- Ending có để lại cảm xúc/dư vị gợi mở hay chỉ giải thích/giảng thông điệp?`,
     ``,
@@ -178,7 +180,7 @@ export function buildVgnEditorialReviewPrompt(
     `    "body": "...",`,
     `    "ending": "...",`,
     `    "estimatedDurationSeconds": ${draft.estimatedDurationSeconds},`,
-    `    "totalWordCount": 95,`,
+    `    "totalWordCount": 140,`,
     `    "language": "vi",`,
     `    "tone": "${draft.tone}",`,
     `    "editorialStyle": "DEEP_THOUGHT | EMOTIONAL | SURPRISING",`,

@@ -47,6 +47,7 @@ export interface SchedulePublishInput {
   videoVersionId: string;
   caption?: string;
   now?: Date;
+  retryFailed?: boolean;
 }
 
 export interface SchedulePublishResult {
@@ -155,7 +156,10 @@ export class PublishQueueService {
         .from(publishQueue)
         .where(eq(publishQueue.videoVersionId, input.videoVersionId))
         .get();
-      if (existing && existing.status !== 'cancelled') {
+      const canReschedule =
+        existing &&
+        (existing.status === 'cancelled' || (input.retryFailed === true && existing.status === 'failed'));
+      if (existing && !canReschedule) {
         this.sqlite.exec('COMMIT');
         const all = this.listQueue();
         const found = all.find((x) => x.id === existing.id);
@@ -177,7 +181,7 @@ export class PublishQueueService {
       const caption = input.caption?.trim() || defaults.caption;
 
       const id = existing ? existing.id : `pub-${randomUUID()}`;
-      if (existing && existing.status === 'cancelled') {
+      if (canReschedule && existing) {
         this.db
           .update(publishQueue)
           .set({

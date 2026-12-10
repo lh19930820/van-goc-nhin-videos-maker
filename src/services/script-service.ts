@@ -24,13 +24,34 @@ function normalizeScriptRaw(rawResult: unknown): unknown {
     !Array.isArray(rawResult) &&
     Array.isArray((rawResult as Record<string, unknown>)['segments'])
   ) {
-    const segs = (rawResult as { segments: Array<{ text?: unknown }> }).segments;
-    const computedWords = segs
-      .map((s) => (typeof s?.text === 'string' ? countVietnameseWords(s.text) : 0))
-      .reduce((a, b) => a + b, 0);
-    if (computedWords > 0) {
-      return { ...(rawResult as Record<string, unknown>), totalWordCount: computedWords };
+    const rawSegs = (rawResult as { segments: Array<Record<string, unknown>> }).segments;
+    const segs = rawSegs.map((s) => ({ ...s }));
+
+    // Deduplicate HOOK (keep index 0 or first HOOK) and ENDING (keep last ENDING)
+    const hookIndices = segs.map((s, i) => (s['purpose'] === 'HOOK' ? i : -1)).filter((i) => i >= 0);
+    if (hookIndices.length > 1) {
+      const keepHook = hookIndices.includes(0) ? 0 : hookIndices[0]!;
+      for (const idx of hookIndices) {
+        if (idx !== keepHook) segs[idx]!['purpose'] = 'DEVELOPMENT';
+      }
     }
+
+    const endingIndices = segs.map((s, i) => (s['purpose'] === 'ENDING' ? i : -1)).filter((i) => i >= 0);
+    if (endingIndices.length > 1) {
+      const keepEnding = endingIndices[endingIndices.length - 1]!;
+      for (const idx of endingIndices) {
+        if (idx !== keepEnding) segs[idx]!['purpose'] = 'DEVELOPMENT';
+      }
+    }
+
+    const computedWords = segs
+      .map((s) => (typeof s?.['text'] === 'string' ? countVietnameseWords(s['text']) : 0))
+      .reduce((a, b) => a + b, 0);
+    return {
+      ...(rawResult as Record<string, unknown>),
+      segments: segs,
+      ...(computedWords > 0 ? { totalWordCount: computedWords } : {}),
+    };
   }
   return rawResult;
 }
@@ -102,7 +123,15 @@ export class ScriptService {
       for (let iter = 1; iter <= maxEditorialRewrites; iter++) {
         try {
           const preReviewQuality = this.validator.validate(content, input.targetDurationSeconds);
-          const lintIssues = preReviewQuality.issues.filter((i) => i.severity === 'QUALITY_WARNING');
+          const lintIssues = [...preReviewQuality.issues.filter((i) => i.severity === 'QUALITY_WARNING')];
+          const actualWords = countVietnameseWords(content.segments.map((s) => s.text).join(' '));
+          if (actualWords < 115 && (input.targetDurationSeconds === undefined || input.targetDurationSeconds >= 28)) {
+            lintIssues.push({
+              code: 'WORD_COUNT_BELOW_TARGET',
+              severity: 'QUALITY_WARNING',
+              message: `Tổng số từ hiện tại (${actualWords} từ, ~${Math.round(actualWords / 4.2)}s thực tế) còn hơi ngắn so với mục tiêu 28–40s (120–170 từ). Nếu câu chuyện còn chỗ phát triển tự nhiên, hãy bổ sung 1 nhịp tình huống hoặc chi tiết đời thực cụ thể (không nhồi chữ sáo rỗng).`,
+            });
+          }
           const review = await this.llmProvider.generateStructured<{
             minScore?: number;
             averageScore?: number;

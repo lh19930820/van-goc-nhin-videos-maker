@@ -335,7 +335,8 @@ export class ReviewDashboardServer {
           return;
         }
         const caption = typeof body['caption'] === 'string' ? body['caption'] : undefined;
-        const result = this.publishQueueSvc.schedulePublish({ videoVersionId, caption });
+        const retryFailed = body['retryFailed'] === true;
+        const result = this.publishQueueSvc.schedulePublish({ videoVersionId, caption, retryFailed });
         void this.publishWorker?.processDueJobs();
         res.writeHead(result.deduplicated ? 200 : 201, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify(result));
@@ -398,10 +399,15 @@ export class ReviewDashboardServer {
               ? 'vi-VN-HoaiMyNeural'
               : 'vi-VN-NamMinhNeural';
 
+        const rawContext =
+          typeof body['context'] === 'string' && body['context'].trim().length > 0
+            ? body['context'].trim()
+            : undefined;
         const created = this.jobSvc.createReelJob({
           fanpageId: fp.id,
           idempotencyKey: `draft-${randomUUID()}`,
           topic: rawTopic,
+          ...(rawContext ? { context: rawContext } : {}),
           tone: 'thoughtful-empathetic',
           voiceId,
         });
@@ -419,6 +425,7 @@ export class ReviewDashboardServer {
         const captionSvc = new CaptionService();
         const gen = await scriptSvc.generateScript(created.job.id, {
           topic: rawTopic,
+          ...(rawContext ? { context: rawContext } : {}),
           tone: 'thoughtful-empathetic',
         });
         const hooks = await hookSvc.generateCoverAndVideoHooksWithLlm(
@@ -447,7 +454,7 @@ export class ReviewDashboardServer {
               jobId: created.job.id,
               completedStages: ['TOPIC_INPUT', 'SCRIPT_GENERATION'],
               stageDurationsMs: {},
-              topicSnapshot: { topic: rawTopic, tone: 'thoughtful-empathetic' },
+              topicSnapshot: { topic: rawTopic, ...(rawContext ? { context: rawContext } : {}), tone: 'thoughtful-empathetic' },
               scriptVersionId: gen.scriptVersion.id,
               scriptContent: gen.content,
               coverHookTitle: hooks.coverHookTitle,
@@ -495,8 +502,14 @@ export class ReviewDashboardServer {
         const scriptSvc = new ScriptService(this.db, this.sqlite, llm);
         const hookSvc = new HookTitleService();
         const captionSvc = new CaptionService();
+        const snap = this.jobSvc.getTopicSnapshot(jobId);
+        const context =
+          typeof body['context'] === 'string' && body['context'].trim().length > 0
+            ? body['context'].trim()
+            : snap.context;
         const gen = await scriptSvc.generateScript(jobId, {
           topic: job.topic,
+          ...(context ? { context } : {}),
           tone: 'thoughtful-empathetic',
           additionalInstructions:
             feedback || 'Viết một góc nhìn hoặc cách mở đầu mới cuốn hút và giàu cảm xúc hơn bản trước.',
@@ -688,6 +701,28 @@ export class ReviewDashboardServer {
       } catch (err) {
         res.writeHead(400, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({ error: (err as Error).message }));
+      }
+      return;
+    }
+
+    if (
+      (req.method === 'DELETE' && url.startsWith('/api/jobs/') && url.split('/').length === 4) ||
+      (req.method === 'POST' && url.startsWith('/api/jobs/') && url.endsWith('/delete'))
+    ) {
+      const rawId =
+        req.method === 'DELETE'
+          ? url.slice('/api/jobs/'.length)
+          : url.slice('/api/jobs/'.length, url.length - '/delete'.length);
+      const jobId = decodeURIComponent(rawId);
+      try {
+        const result = this.jobSvc.deleteJob(jobId);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, ...result }));
+      } catch (err) {
+        const msg = (err as Error).message;
+        const status = /not found/i.test(msg) ? 404 : 400;
+        res.writeHead(status, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ error: msg }));
       }
       return;
     }

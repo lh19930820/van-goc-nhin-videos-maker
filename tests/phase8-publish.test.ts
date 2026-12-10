@@ -370,4 +370,47 @@ describe('Phase 8 — Direct Facebook Reels Auto Publishing (No R2)', () => {
     expect(mockMeta.publishedCaptions).toEqual([seoCaption]);
     sqlite.close();
   });
+
+  it('reschedules failed publish item to next slot when retryFailed=true without touching published items', async () => {
+    const mockMeta = new MockMetaPublisher();
+    mockMeta.shouldFailWith = new MetaPublishError('MISSING_PERMISSIONS', 'Temporary block', 400, 200);
+    const { db, sqlite } = createDatabase(dbPath);
+    runMigrations(sqlite);
+    const jobSvc = new JobService(db, sqlite);
+    const fp = jobSvc.createFanpageConfig({
+      slug: 'vgn',
+      brandName: 'Vạn Góc Nhìn',
+      slogan: 'Slogan',
+      characterReferencePath: 'dynamic',
+      styleProfile: {},
+      voiceProvider: 'edge-tts',
+      voiceId: 'vi-VN-HoaiMyNeural',
+      voiceRate: '+0%',
+      layoutConfig: { width: 1080, height: 1920 },
+      musicPolicy: {},
+    });
+    const vv1 = seedVideoVersion(db, jobSvc, fp.id, mp4Path, 1);
+    const qSvc = new PublishQueueService(db, sqlite, mockMeta);
+    qSvc.schedulePublish({ videoVersionId: vv1, now: new Date('2026-12-10T06:00:00+07:00') });
+
+    const worker = new PublishWorker(db, sqlite, { metaPublisher: mockMeta });
+    await worker.processDueJobs(new Date('2026-12-10T07:05:00+07:00'));
+    expect(qSvc.getByVideoVersionId(vv1)?.status).toBe('failed');
+
+    // Without retryFailed=true, returns deduplicated failed item
+    const dup = qSvc.schedulePublish({ videoVersionId: vv1, now: new Date('2026-12-10T10:00:00+07:00') });
+    expect(dup.deduplicated).toBe(true);
+    expect(dup.item.status).toBe('failed');
+
+    // With retryFailed=true, resets to pending for next slot and clears lastError
+    const retried = qSvc.schedulePublish({
+      videoVersionId: vv1,
+      retryFailed: true,
+      now: new Date('2026-12-10T10:00:00+07:00'),
+    });
+    expect(retried.deduplicated).toBe(false);
+    expect(retried.item.status).toBe('pending');
+    expect(retried.item.lastError).toBeNull();
+    sqlite.close();
+  });
 });

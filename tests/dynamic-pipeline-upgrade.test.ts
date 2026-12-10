@@ -330,4 +330,68 @@ describe('Full Dynamic Pipeline Upgrade (Phases D1-D4)', () => {
     expect(built.prompt).toContain('Framing Safety: 16:9 widescreen, full head with generous headroom above head');
     expect(built.prompt).not.toContain('Có những người im lặng');
   });
+
+  it('D6: ScriptService normalizes duplicate ENDING/HOOK segment labels from LLM output', async () => {
+    const { createDatabase } = await import('../src/db/client.js');
+    const { runMigrations } = await import('../src/db/migrate.js');
+    const { JobService } = await import('../src/services/job-service.js');
+    const { ScriptService } = await import('../src/services/script-service.js');
+    const { MockTestLlmProvider } = await import('../src/adapters/llm-provider.js');
+    const { mkdtempSync, rmSync } = await import('node:fs');
+    const { tmpdir } = await import('node:os');
+    const { join } = await import('node:path');
+
+    const dir = mkdtempSync(join(tmpdir(), 'vgn-d6-'));
+    try {
+      const ctx = createDatabase(join(dir, 'test.db'));
+      runMigrations(ctx.sqlite);
+      const jobSvc = new JobService(ctx.db, ctx.sqlite);
+      const fp = jobSvc.createFanpageConfig({
+        slug: 'vgn',
+        brandName: 'Vạn Góc Nhìn',
+        slogan: 'Một thế giới, muôn cách nhìn.',
+        characterReferencePath: 'dynamic',
+        styleProfile: {},
+        voiceProvider: 'edge-tts',
+        voiceId: 'vi-VN-HoaiMyNeural',
+        voiceRate: '+0%',
+        layoutConfig: { width: 1080, height: 1920 },
+        musicPolicy: {},
+      });
+      const { job } = jobSvc.createReelJob({
+        fanpageId: fp.id,
+        topic: 'Thử nghiệm duplicate ENDING',
+        idempotencyKey: 'd6-dup-ending',
+      });
+      const mockLlm = new MockTestLlmProvider(() => ({
+        title: 'KHOẢNG LẶNG CUỐI NGÀY',
+        topic: 'Thử nghiệm duplicate ENDING',
+        coreMessage: 'Sống chậm lại để lắng nghe.',
+        hook: 'Đôi khi ta chạy nhanh đến mức quên mất mình đang tìm gì.',
+        body: 'Một câu chuyện nhỏ về sự lắng lại.',
+        ending: 'Bình yên nằm ở nhịp thở hiện tại.',
+        estimatedDurationSeconds: 30,
+        totalWordCount: 50,
+        language: 'vi',
+        tone: 'thoughtful-empathetic',
+        segments: [
+          { segmentIndex: 0, text: 'Đôi khi ta chạy nhanh đến mức quên mất mình đang tìm gì.', estimatedDurationSeconds: 6, purpose: 'HOOK' },
+          { segmentIndex: 1, text: 'Mỗi sáng thức dậy lại lao vào những cuộc đua không tên.', estimatedDurationSeconds: 8, purpose: 'DEVELOPMENT' },
+          { segmentIndex: 2, text: 'Cho đến một buổi chiều mưa đứng chờ trước hiên nhà.', estimatedDurationSeconds: 8, purpose: 'ENDING' },
+          { segmentIndex: 3, text: 'Bình yên nằm ở nhịp thở hiện tại.', estimatedDurationSeconds: 8, purpose: 'ENDING' },
+        ],
+      }));
+      const scriptSvc = new ScriptService(ctx.db, ctx.sqlite, mockLlm);
+      const res = await scriptSvc.generateScript(job.id, {
+        topic: 'Thử nghiệm duplicate ENDING',
+        tone: 'thoughtful-empathetic',
+      });
+      expect(res.content.segments.filter((s) => s.purpose === 'ENDING')).toHaveLength(1);
+      expect(res.content.segments[2]!.purpose).toBe('DEVELOPMENT');
+      expect(res.content.segments[3]!.purpose).toBe('ENDING');
+      ctx.sqlite.close();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });

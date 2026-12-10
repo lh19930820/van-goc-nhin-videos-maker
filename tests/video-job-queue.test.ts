@@ -176,4 +176,47 @@ describe('Video Production FIFO Job Queue & Progress API', () => {
     expect(updated.job.currentStage).toBe('TOPIC_INPUT');
     expect(updated.job.lockedBy).toBeNull();
   });
+
+  it('4. deleteJob deletes PENDING/FAILED job and child logs via DELETE /api/jobs/:id, and TopicInputPage renders Xóa button', async () => {
+    const jPending = jobSvc.createReelJob({
+      fanpageId,
+      topic: 'Chủ đề đang chạy',
+      idempotencyKey: 'del-running',
+    }).job;
+    const jToDelete = jobSvc.createReelJob({
+      fanpageId,
+      topic: 'Chủ đề cần xóa',
+      idempotencyKey: 'del-pending',
+    }).job;
+    jobSvc.claimNextJob('w1'); // claims jPending -> RUNNING
+
+    const html = renderTopicInputPageHtml({
+      fanpageId,
+      brandName: 'Vạn Góc Nhìn',
+      slogan: 'Một thế giới, muôn cách nhìn.',
+      jobs: [
+        { id: jToDelete.id, topic: 'Chủ đề cần xóa', status: 'PENDING', currentStage: 'TOPIC_INPUT', createdAt: new Date().toISOString(), latestVideoVersionId: null },
+        { id: jPending.id, topic: 'Chủ đề đang chạy', status: 'RUNNING', currentStage: 'IMAGE_GENERATION', createdAt: new Date().toISOString(), latestVideoVersionId: null },
+      ],
+    });
+    expect(html).toContain(`deleteHistoryJob('${jToDelete.id}', this)`);
+    expect(html).not.toContain(`deleteHistoryJob('${jPending.id}', this)`);
+
+    const server = new ReviewDashboardServer(ctx.db, ctx.sqlite);
+    let delRunningCode = 0;
+    await server.dispatch(
+      { method: 'DELETE', url: `/api/jobs/${jPending.id}`, headers: {} } as never,
+      { writeHead(c: number) { delRunningCode = c; }, end() {} } as never,
+    );
+    expect(delRunningCode).toBe(400);
+
+    let delPendingCode = 0;
+    let delPendingBody = '';
+    await server.dispatch(
+      { method: 'DELETE', url: `/api/jobs/${jToDelete.id}`, headers: {} } as never,
+      { writeHead(c: number) { delPendingCode = c; }, end(s?: string) { delPendingBody += s ?? ''; } } as never,
+    );
+    expect(delPendingCode).toBe(200);
+    expect(JSON.parse(delPendingBody).deleted).toBe(true);
+  });
 });

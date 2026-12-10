@@ -65,6 +65,7 @@ export const CreateReelJobInputSchema = z.object({
   fanpageId: z.string().min(1),
   idempotencyKey: z.string().min(4),
   topic: z.string().trim().min(3, 'Topic must be at least 3 non-whitespace characters'),
+  context: z.string().trim().optional(),
   referenceMaterial: z.string().optional(),
   targetDurationSeconds: z.number().finite().min(5).max(180).optional(),
   tone: z.string().trim().optional(),

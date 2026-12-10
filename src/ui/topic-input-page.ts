@@ -60,8 +60,10 @@ export function renderTopicInputPageHtml(vm: TopicInputPageViewModel): string {
                 j.latestVideoVersionId
                   ? `${
                       !j.publishStatus || j.publishStatus === 'cancelled'
-                        ? `<button type="button" class="btn-publish-sm" onclick="publishFromHistory('${escapeHtml(j.latestVideoVersionId)}', this)">Publish</button>`
-                        : ''
+                        ? `<button type="button" class="btn-publish-sm" onclick="publishFromHistory('${escapeHtml(j.latestVideoVersionId)}', this, false)">Publish</button>`
+                        : j.publishStatus === 'failed'
+                          ? `<button type="button" class="btn-publish-sm" style="background:#d97706;" onclick="publishFromHistory('${escapeHtml(j.latestVideoVersionId)}', this, true)">Post lại</button>`
+                          : ''
                     }
                      <a class="btn-download-sm" href="/media/download/${encodeURIComponent(j.latestVideoVersionId)}">Tải video</a>
                      <a class="btn-link" href="/review/${encodeURIComponent(j.latestVideoVersionId)}">Review</a>`
@@ -75,6 +77,11 @@ export function renderTopicInputPageHtml(vm: TopicInputPageViewModel): string {
               ${
                 j.status === 'PENDING'
                   ? `<button type="button" class="btn-retry" onclick="startPendingJob('${escapeHtml(j.id)}', this)">Start lại</button>`
+                  : ''
+              }
+              ${
+                j.status !== 'RUNNING' && j.status !== 'QC_RUNNING'
+                  ? `<button type="button" class="btn-delete-sm" onclick="deleteHistoryJob('${escapeHtml(j.id)}', this)">Xóa</button>`
                   : ''
               }
             </div>
@@ -147,6 +154,10 @@ export function renderTopicInputPageHtml(vm: TopicInputPageViewModel): string {
       font-weight: 700; padding: 6px 10px; border-radius: 6px;
     }
     .btn-retry { margin-top: 0; padding: 6px 12px; font-size: 12px; background: #d97706; }
+    .btn-delete-sm {
+      margin-top: 0; padding: 6px 10px; font-size: 12px; font-weight: 700;
+      background: #991b1b; color: #fff; border-radius: 6px;
+    }
     .btn-cancel-sm { margin-top: 0; padding: 5px 10px; font-size: 12px; background: #374151; color: #f3f4f6; }
     .queue-active-box {
       background: #101217; border: 1px solid #3b3f54; border-radius: 10px; padding: 14px; margin-top: 8px;
@@ -196,7 +207,18 @@ export function renderTopicInputPageHtml(vm: TopicInputPageViewModel): string {
           placeholder="Ví dụ: Cho mượn tiền là cách nhanh nhất để mất bạn..."
         ></textarea>
 
-        <label for="voiceId">2. Chọn giọng đọc AI *</label>
+        <label for="topicContext">2. Chọn bối cảnh câu chuyện (giúp AI đi đúng hướng, không lan man)</label>
+        <select id="topicContext" name="context">
+          <option value="">Tự động theo chủ đề (AI tự chọn)</option>
+          <option value="Công sở và sự nghiệp (đồng nghiệp, sếp, áp lực KPI, môi trường làm việc)">Công sở / Sự nghiệp</option>
+          <option value="Gia đình và khoảng cách thế hệ (cha mẹ, con cái, người thân, bữa cơm nhà)">Gia đình</option>
+          <option value="Tình bạn và mối quan hệ xã hội (bạn thân, tiền bạc, sự tin tưởng, ranh giới)">Bạn bè / Mối quan hệ</option>
+          <option value="Tuổi trẻ và hành trình trưởng thành (lựa chọn, cô đơn, áp lực đồng trang lứa)">Tuổi trẻ / Trưởng thành</option>
+          <option value="Tâm lý và cách đối nhân xử thế (ứng xử hàng ngày, ranh giới cá nhân, lời nói)">Tâm lý / Đối nhân xử thế</option>
+          <option value="Triết lý sống và chiêm nghiệm cuộc đời (góc nhìn sâu sắc, buông bỏ, bình yên)">Triết lý sống / Chiêm nghiệm</option>
+        </select>
+
+        <label for="voiceId">3. Chọn giọng đọc AI *</label>
         <select id="voiceId" name="voiceId">
           <option value="vi-VN-NamMinhNeural">Nam Minh — Trầm ấm, truyền cảm (vi-VN-NamMinhNeural)</option>
           <option value="vi-VN-HoaiMyNeural">Hoài My — Nhẹ nhàng, dịu dàng (vi-VN-HoaiMyNeural)</option>
@@ -287,6 +309,7 @@ export function renderTopicInputPageHtml(vm: TopicInputPageViewModel): string {
     (function initTwoStepFlow() {
       const DRAFT_KEY = 'vgn_topic_prompt_draft';
       const topicEl = document.getElementById('topicPrompt');
+      const contextEl = document.getElementById('topicContext');
       const voiceEl = document.getElementById('voiceId');
       const formEl = document.getElementById('topicForm');
       const submitBtn = document.getElementById('submitTopicBtn');
@@ -372,10 +395,12 @@ export function renderTopicInputPageHtml(vm: TopicInputPageViewModel): string {
         statusEl.className = 'status';
         statusEl.textContent = 'AI đang viết kịch bản và tạo Hook Title...';
         try {
+          const payload = { topic, voiceId: voiceEl.value };
+          if (contextEl && contextEl.value) payload.context = contextEl.value;
           const res = await fetch('/api/drafts', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ topic, voiceId: voiceEl.value }),
+            body: JSON.stringify(payload),
           });
           const data = await res.json();
           if (!res.ok) {
@@ -671,13 +696,13 @@ export function renderTopicInputPageHtml(vm: TopicInputPageViewModel): string {
       }
     }
 
-    async function publishFromHistory(videoVersionId, btnEl) {
+    async function publishFromHistory(videoVersionId, btnEl, retryFailed) {
       if (btnEl) btnEl.disabled = true;
       try {
         const res = await fetch('/api/publish/schedule', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ videoVersionId }),
+          body: JSON.stringify(retryFailed ? { videoVersionId, retryFailed: true } : { videoVersionId }),
         });
         const data = await res.json().catch(() => ({}));
         if (!res.ok) {
@@ -688,6 +713,23 @@ export function renderTopicInputPageHtml(vm: TopicInputPageViewModel): string {
         location.reload();
       } catch (err) {
         alert(err && err.message ? err.message : 'Publish failed');
+        if (btnEl) btnEl.disabled = false;
+      }
+    }
+    async function deleteHistoryJob(jobId, btnEl) {
+      if (!confirm('Bạn có chắc muốn xóa job này khỏi lịch sử?')) return;
+      if (btnEl) btnEl.disabled = true;
+      try {
+        const res = await fetch('/api/jobs/' + encodeURIComponent(jobId), { method: 'DELETE' });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) {
+          alert(data.error || 'Không thể xóa job');
+          if (btnEl) btnEl.disabled = false;
+          return;
+        }
+        location.reload();
+      } catch (err) {
+        alert(err && err.message ? err.message : 'Không thể xóa job');
         if (btnEl) btnEl.disabled = false;
       }
     }
