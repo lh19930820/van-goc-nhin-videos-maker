@@ -142,7 +142,7 @@ export class NarrationService {
       unlinkSync(outputPath);
     }
 
-    const policy: RetryPolicy = options.retryPolicy ?? { maxRetries: 2, timeoutMs: 60000, backoffMs: 500 };
+    const policy: RetryPolicy = options.retryPolicy ?? { maxRetries: 3, timeoutMs: 60000, backoffMs: 1500 };
     let synthRes: { filePath: string; durationSeconds: number; checksum: string } | undefined;
     let lastErr: unknown;
     for (let attempt = 0; attempt <= policy.maxRetries; attempt++) {

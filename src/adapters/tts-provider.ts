@@ -34,17 +34,27 @@ export class EdgeTtsAdapter implements TtsProvider {
       await execFileAsync('uvx', args, { timeout: timeoutMs });
     } catch (err: unknown) {
       const e = err as { message?: string; stderr?: string; killed?: boolean; signal?: string };
-      const msg = `${e.message ?? String(err)} ${e.stderr ?? ''}`.trim();
+      const stderrText = (e.stderr ?? '').trim();
+      const msg = `${stderrText} ${e.message ?? String(err)}`.trim();
+      const summary = stderrText
+        ? stderrText.slice(-300)
+        : e.killed || e.signal
+          ? `Process killed (signal=${e.signal ?? 'timeout'})`
+          : (e.message ?? String(err)).slice(0, 300);
       if (
         e.killed ||
         Boolean(e.signal) ||
         msg.includes('ConnectionClosedBeforeAudio') ||
+        msg.includes('NoAudioReceived') ||
+        msg.includes('WSServerHandshakeError') ||
+        msg.includes('TimeoutError') ||
+        msg.includes('ECONNRESET') ||
         msg.includes('ETIMEDOUT') ||
         msg.includes('killed')
       ) {
-        throw new ProviderError('RETRYABLE_TRANSIENT', this.name, `Edge TTS transient failure: ${msg.slice(0, 300)}`, err);
+        throw new ProviderError('RETRYABLE_TRANSIENT', this.name, `Edge TTS transient failure: ${summary}`, err);
       }
-      throw new ProviderError('FATAL_PROVIDER_ERROR', this.name, `Edge TTS failed: ${msg.slice(0, 300)}`, err);
+      throw new ProviderError('FATAL_PROVIDER_ERROR', this.name, `Edge TTS failed: ${summary}`, err);
     }
 
     const st = statSync(input.outputPath);

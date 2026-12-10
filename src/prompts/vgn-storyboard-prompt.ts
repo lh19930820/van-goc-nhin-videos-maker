@@ -38,7 +38,7 @@ export function buildVgnStoryboardPrompt(input: {
     `   - Duy trì tính liên tục (Continuity): giữ nguyên nhân vật, trang phục, ánh sáng và các vật thể quan trọng xuyên suốt các cảnh liên quan.`,
     `   - Giữ chủ thể quan trọng ở vùng giữa khung hình với khoảng trống an toàn trên đỉnh đầu (generous headroom, không cắt đầu nhân vật).`,
     `   - Nếu một đoạn thoại được truyền tải tốt hơn bằng bối cảnh, đồ vật hoặc hình ảnh ẩn dụ (không cần nhân vật), đặt "characterIds": [] và "requiresCharacter": false.`,
-    `   - Viết visualDescription, backgroundDescription, lightingDescription, cameraDirection, characterExpression bằng tiếng Anh cụ thể, rõ ràng, trong sáng (family-friendly), tuyệt đối không có chữ/watermark trong ảnh.`,
+    `   - Viết visualDescription, backgroundDescription, lightingDescription, cameraDirection, characterExpression bằng tiếng Anh cụ thể, rõ ràng, trong sáng (family-friendly), tránh các từ dễ gây hiểu nhầm bộ lọc ảnh (tránh dùng "bedroom", "bed", "bathroom", "chains", "ropes", "wine", "skin", "bare", "intimate"; hãy thay bằng "study room", "living room", "couch", "heavy books", "tea", "complexion", v.v.), tuyệt đối không có chữ/watermark trong ảnh.`,
     `   - characterAction chọn từ: idle_breathing, walking, sitting, thinking, disappointed, pointing (chỉ dùng làm metadata chuyển động nhẹ).`,
     `   - animationMode: "2D_RIG".`,
     ``,

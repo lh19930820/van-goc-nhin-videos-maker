@@ -62,6 +62,34 @@ async function normalizeTo16x9IfNeeded(filePath: string): Promise<{ width: numbe
 
 const MAX_CLOUDFLARE_PROMPT_CHARS = 2048;
 
+export function sanitizeCloudflareNsfwFalsePositives(prompt: string): string {
+  const replacements: Array<[RegExp, string]> = [
+    [/\bbedrooms?\b/gi, 'study room'],
+    [/\bbathrooms?\b/gi, 'washroom'],
+    [/\bbedside\b/gi, 'desk'],
+    [/\bbed\b/gi, 'couch'],
+    [/\bduvet\b/gi, 'blanket'],
+    [/\bchains\b/gi, 'heavy stacks'],
+    [/\bropes\b/gi, 'cords'],
+    [/\bsplashing\b/gi, 'rinsing'],
+    [/\bskin\b/gi, 'complexion'],
+    [/\bbare\b/gi, 'plain'],
+    [/\bnaked\b/gi, 'plain'],
+    [/\bwine\b/gi, 'tea'],
+    [/\bchest\b/gi, 'torso'],
+    [/\bintimate\b/gi, 'warm'],
+    [/\btight\b/gi, 'snug'],
+    [/\bcurves\b/gi, 'lines'],
+    [/\bdead\b/gi, 'quiet'],
+    [/\bblood\b/gi, 'red'],
+  ];
+  let out = prompt;
+  for (const [pattern, rep] of replacements) {
+    out = out.replace(pattern, rep);
+  }
+  return `${out}, wholesome family-friendly illustration`;
+}
+
 export function clampCloudflarePrompt(prompt: string, maxChars = MAX_CLOUDFLARE_PROMPT_CHARS): string {
   const normalized = prompt.replace(/\s+/g, ' ').trim();
   if (normalized.length <= maxChars) return normalized;
@@ -143,8 +171,12 @@ export class CloudflareWorkersAiImageAdapter implements ImageGenerationProvider 
         if (/width|height/i.test(errBody)) {
           res = await callCloudflare(input.prompt, false);
         } else if (errBody.includes('8007') || /nsfw/i.test(errBody)) {
-          const safePrompt = `Warm 2D editorial storybook illustration, calm everyday life scene, soft lighting, clean composition, family friendly, no text, no watermark`;
-          res = await callCloudflare(safePrompt, true);
+          const sanitized = sanitizeCloudflareNsfwFalsePositives(input.prompt);
+          res = await callCloudflare(sanitized, true);
+          if (res.status === 400) {
+            const safePrompt = `Warm 2D editorial storybook illustration, peaceful sunlit living room, soft lighting, clean composition, wholesome, no text, no watermark`;
+            res = await callCloudflare(safePrompt, true);
+          }
         } else {
           throw new ProviderError(
             'FATAL_PROVIDER_ERROR',

@@ -71,10 +71,18 @@ export class OpenAiCompatibleLlmAdapter implements LlmProvider {
           throw new ProviderError('FATAL_PROVIDER_ERROR', this.name, `LLM HTTP error (${res.status})`);
         }
 
-        const json = (await res.json()) as { choices?: Array<{ message?: { content?: string } }> };
-        const rawContent = json.choices?.[0]?.message?.content;
+        const json = (await res.json()) as {
+          choices?: Array<{ message?: { content?: string }; finish_reason?: string }>;
+        };
+        const choice = json.choices?.[0];
+        const finishReason = choice?.finish_reason;
+        const rawContent = choice?.message?.content;
         if (!rawContent) {
-          throw new ProviderError('VALIDATION_ERROR', this.name, 'Empty LLM response content');
+          throw new ProviderError(
+            'VALIDATION_ERROR',
+            this.name,
+            `Empty LLM response content for ${input.schemaName} (finish_reason=${finishReason ?? 'unknown'})`,
+          );
         }
 
         const cleaned = rawContent
@@ -83,19 +91,57 @@ export class OpenAiCompatibleLlmAdapter implements LlmProvider {
           .replace(/\s*```$/i, '')
           .trim();
 
+        const tryParse = (candidate: string): T => JSON.parse(candidate) as T;
         try {
-          return JSON.parse(cleaned) as T;
-        } catch {
+          return tryParse(cleaned);
+        } catch (firstErr) {
           const firstBrace = cleaned.indexOf('{');
           const lastBrace = cleaned.lastIndexOf('}');
           if (firstBrace >= 0 && lastBrace > firstBrace) {
+            const sliced = cleaned.slice(firstBrace, lastBrace + 1);
             try {
-              return JSON.parse(cleaned.slice(firstBrace, lastBrace + 1)) as T;
-            } catch (err) {
-              throw new ProviderError('VALIDATION_ERROR', this.name, 'LLM returned invalid JSON', err);
+              return tryParse(sliced);
+            } catch {
+              // Repair common trailing commas and stray control chars
+              const repaired = sliced
+                .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
+                .replace(/,\s*([}\]])/g, '$1');
+              try {
+                return tryParse(repaired);
+              } catch (repairErr) {
+                if (finishReason === 'length') {
+                  throw new ProviderError(
+                    'RETRYABLE_TRANSIENT',
+                    this.name,
+                    `LLM JSON truncated (finish_reason=length) for ${input.schemaName}`,
+                    repairErr,
+                  );
+                }
+                const errMsg = repairErr instanceof Error ? repairErr.message : String(repairErr);
+                throw new ProviderError(
+                  'VALIDATION_ERROR',
+                  this.name,
+                  `LLM returned invalid JSON for ${input.schemaName} (finish_reason=${finishReason ?? 'unknown'}): ${errMsg}`,
+                  repairErr,
+                );
+              }
             }
           }
-          throw new ProviderError('VALIDATION_ERROR', this.name, 'LLM returned invalid JSON');
+          if (finishReason === 'length') {
+            throw new ProviderError(
+              'RETRYABLE_TRANSIENT',
+              this.name,
+              `LLM JSON truncated (finish_reason=length) for ${input.schemaName}`,
+              firstErr,
+            );
+          }
+          const errMsg = firstErr instanceof Error ? firstErr.message : String(firstErr);
+          throw new ProviderError(
+            'VALIDATION_ERROR',
+            this.name,
+            `LLM returned invalid JSON for ${input.schemaName} (finish_reason=${finishReason ?? 'unknown'}): ${errMsg}`,
+            firstErr,
+          );
         }
       } catch (err) {
         if (err instanceof ProviderError) {

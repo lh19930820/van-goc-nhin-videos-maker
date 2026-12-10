@@ -104,7 +104,7 @@ export class StoryboardService {
       };
     }
 
-    const policy: RetryPolicy = options.retryPolicy ?? { maxRetries: 2, timeoutMs: 15000, backoffMs: 100 };
+    const policy: RetryPolicy = options.retryPolicy ?? { maxRetries: 2, timeoutMs: 45000, backoffMs: 100 };
 
     // Step 2: Semantic Visual Storytelling Analysis (meaning, emotion, visual metaphor)
     let semanticPlan: SemanticVisualPlan | undefined;
@@ -232,8 +232,30 @@ export class StoryboardService {
       );
     }
 
-    const storyboard = parsed.data;
-    const quality = this.validator.validate(storyboard, script);
+    let storyboard = parsed.data;
+    let quality = this.validator.validate(storyboard, script);
+    if (
+      quality.status === 'VALIDATION_ERROR' &&
+      quality.issues
+        .filter((i) => i.severity === 'VALIDATION_ERROR')
+        .every((i) => i.code === 'DIALOGUE_MISMATCH')
+    ) {
+      // Restore exact approved ScriptVersion dialogueText per mapped sourceSegmentIndexes
+      // when segment mapping & ordering are already valid, so minor LLM copy/diacritic slips
+      // do not fail the whole storyboard.
+      const segTextByIndex = new Map(script.segments.map((s) => [s.segmentIndex, s.text]));
+      storyboard = {
+        ...storyboard,
+        scenes: storyboard.scenes.map((sc) => {
+          const canonical = sc.sourceSegmentIndexes
+            .map((idx) => segTextByIndex.get(idx) ?? '')
+            .filter(Boolean)
+            .join(' ');
+          return canonical ? { ...sc, dialogueText: canonical } : sc;
+        }),
+      };
+      quality = this.validator.validate(storyboard, script);
+    }
     if (quality.status === 'VALIDATION_ERROR') {
       throw new ProviderError(
         'VALIDATION_ERROR',
