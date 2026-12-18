@@ -1,3 +1,8 @@
+import {
+  AVAILABLE_VIETNAMESE_VOICES,
+  VOICE_PREVIEW_SAMPLE_TEXT,
+} from '../services/voice-preview-service.js';
+
 export interface TopicJobSummary {
   id: string;
   topic: string;
@@ -159,6 +164,37 @@ export function renderTopicInputPageHtml(vm: TopicInputPageViewModel): string {
       background: #991b1b; color: #fff; border-radius: 6px;
     }
     .btn-cancel-sm { margin-top: 0; padding: 5px 10px; font-size: 12px; background: #374151; color: #f3f4f6; }
+    .voice-list { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; }
+    .voice-card {
+      background: #101217; border: 1px solid var(--border); border-radius: 10px; padding: 12px 14px;
+      display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap;
+    }
+    .voice-card.selected { border-color: var(--accent); background: #181a24; }
+    .voice-select-label {
+      display: flex; align-items: flex-start; gap: 10px; cursor: pointer; flex: 1; min-width: 220px; margin: 0;
+      color: var(--text); font-weight: 400;
+    }
+    .voice-select-label input[type="radio"] { width: auto; margin-top: 4px; accent-color: var(--accent); }
+    .voice-name { font-size: 14px; font-weight: 700; color: #fff; }
+    .voice-gender {
+      display: inline-block; font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px;
+      margin-left: 6px; background: #262938; color: var(--accent);
+    }
+    .voice-desc { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .voice-license { font-size: 11px; color: #9ca3af; margin-top: 2px; }
+    .voice-preview-controls { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+    .btn-voice-preview {
+      margin-top: 0; padding: 6px 12px; font-size: 12px; font-weight: 700; border-radius: 6px;
+      background: #2563eb; color: #fff;
+    }
+    .btn-voice-ctrl {
+      margin-top: 0; padding: 6px 10px; font-size: 12px; font-weight: 600; border-radius: 6px;
+      background: #374151; color: #f3f4f6;
+    }
+    .voice-preview-status { font-size: 11px; color: var(--muted); margin-top: 4px; width: 100%; }
+    .voice-preview-status.error { color: #f87171; }
+    .voice-preview-status.playing { color: #4ade80; }
+    .voice-sample-note { font-size: 12px; color: var(--muted); margin-top: 6px; font-style: italic; }
     .queue-active-box {
       background: #101217; border: 1px solid #3b3f54; border-radius: 10px; padding: 14px; margin-top: 8px;
     }
@@ -218,15 +254,50 @@ export function renderTopicInputPageHtml(vm: TopicInputPageViewModel): string {
           <option value="Triết lý sống và chiêm nghiệm cuộc đời (góc nhìn sâu sắc, buông bỏ, bình yên)">Triết lý sống / Chiêm nghiệm</option>
         </select>
 
-        <label for="voiceId">3. Chọn giọng đọc AI *</label>
-        <select id="voiceId" name="voiceId">
-          <option value="vi-VN-NamMinhNeural">Nam Minh — Trầm ấm, truyền cảm (vi-VN-NamMinhNeural)</option>
-          <option value="vi-VN-HoaiMyNeural">Hoài My — Nhẹ nhàng, dịu dàng (vi-VN-HoaiMyNeural)</option>
-        </select>
+        <label>3. Chọn giọng đọc AI * <span style="font-weight:400;font-size:12px;">(bấm "Nghe thử" không làm đổi giọng đang chọn)</span></label>
+        <input type="hidden" id="voiceId" name="voiceId" value="${AVAILABLE_VIETNAMESE_VOICES[0]!.voiceId}" />
+        <div class="voice-list" id="voiceSelectorList">
+          ${AVAILABLE_VIETNAMESE_VOICES.map(
+            (v, idx) => `
+          <div class="voice-card${idx === 0 ? ' selected' : ''}" data-voice-card="${escapeHtml(v.voiceId)}">
+            <label class="voice-select-label">
+              <input type="radio" name="voiceChoice" value="${escapeHtml(v.voiceId)}" ${idx === 0 ? 'checked' : ''} />
+              <div>
+                <div class="voice-name">${escapeHtml(v.name)}<span class="voice-gender">${escapeHtml(v.gender)}</span></div>
+                <div class="voice-desc">${escapeHtml(v.characteristics)} · <code>${escapeHtml(v.voiceId)}</code></div>
+                <div class="voice-license">${escapeHtml(v.licenseNote)}</div>
+              </div>
+            </label>
+            <div class="voice-preview-controls">
+              <button type="button" class="btn-voice-preview" data-preview-toggle="${escapeHtml(v.voiceId)}">▶ Nghe thử</button>
+              <button type="button" class="btn-voice-ctrl hidden" data-preview-replay="${escapeHtml(v.voiceId)}">↻ Phát lại</button>
+              <button type="button" class="btn-voice-ctrl hidden" data-preview-stop="${escapeHtml(v.voiceId)}">■ Dừng</button>
+            </div>
+            <div class="voice-preview-status" data-preview-status="${escapeHtml(v.voiceId)}"></div>
+          </div>`,
+          ).join('')}
+        </div>
+        <div class="voice-sample-note">Mẫu nghe thử chung: "${escapeHtml(VOICE_PREVIEW_SAMPLE_TEXT)}"</div>
 
         <button id="submitTopicBtn" type="submit">Tạo Kịch Bản &amp; Hook Title</button>
         <div id="formStatus" class="status" role="status"></div>
       </form>
+
+      <hr style="border:none;border-top:1px solid var(--border);margin:20px 0;" />
+      <div class="step-badge" style="background:#1f2937;color:#93c5fd;">Hoặc · Tạo từ Video có sẵn (.mp4)</div>
+      <div id="videoUploadBlock">
+        <label for="sourceVideoFile">Chọn file Video (.mp4, tối đa 100MB)</label>
+        <input id="sourceVideoFile" type="file" accept="video/mp4,.mp4" />
+
+        <label for="sourceVideoMode">Chế độ xử lý nội dung</label>
+        <select id="sourceVideoMode">
+          <option value="REWRITE_ORIGINAL">Viết lại thành kịch bản gốc mới (Khuyến nghị — chuẩn bản quyền)</option>
+          <option value="KEEP_TRANSCRIPT">Giữ nguyên lời thoại, chỉ đổi ảnh &amp; giọng đọc (dùng cho video của chính bạn)</option>
+        </select>
+
+        <button id="uploadVideoBtn" type="button" class="btn-secondary" style="background:#2563eb;color:#fff;">Bóc băng &amp; Tạo Video Mới</button>
+        <div id="videoUploadStatus" class="status" role="status"></div>
+      </div>
     </section>
 
     <!-- XEM TRƯỚC HOOK TITLE & NỘI DUNG KỊCH BẢN -->
@@ -314,6 +385,10 @@ export function renderTopicInputPageHtml(vm: TopicInputPageViewModel): string {
       const formEl = document.getElementById('topicForm');
       const submitBtn = document.getElementById('submitTopicBtn');
       const statusEl = document.getElementById('formStatus');
+      const videoFileEl = document.getElementById('sourceVideoFile');
+      const videoModeEl = document.getElementById('sourceVideoMode');
+      const uploadVideoBtn = document.getElementById('uploadVideoBtn');
+      const videoUploadStatus = document.getElementById('videoUploadStatus');
 
       const draftCard = document.getElementById('draftPreviewCard');
       const hookInput = document.getElementById('previewHookTitle');
@@ -418,6 +493,49 @@ export function renderTopicInputPageHtml(vm: TopicInputPageViewModel): string {
           submitBtn.disabled = false;
         }
       });
+
+      if (uploadVideoBtn) {
+        uploadVideoBtn.addEventListener('click', async () => {
+          const file = videoFileEl && videoFileEl.files && videoFileEl.files[0];
+          if (!file) {
+            videoUploadStatus.className = 'status error';
+            videoUploadStatus.textContent = 'Vui lòng chọn một file video (.mp4).';
+            return;
+          }
+          uploadVideoBtn.disabled = true;
+          videoUploadStatus.className = 'status';
+          videoUploadStatus.textContent = 'Đang tải video, bóc băng lời thoại và tạo kịch bản... (có thể mất 20–40 giây)';
+          try {
+            const res = await fetch('/api/drafts/from-video', {
+              method: 'POST',
+              headers: {
+                'Content-Type': file.type || 'video/mp4',
+                'X-File-Name': encodeURIComponent(file.name),
+                'X-Voice-Id': encodeURIComponent(voiceEl.value),
+                'X-Video-Mode': videoModeEl ? videoModeEl.value : 'REWRITE_ORIGINAL',
+                'X-Topic-Context': contextEl && contextEl.value ? encodeURIComponent(contextEl.value) : '',
+              },
+              body: file,
+            });
+            const data = await res.json();
+            if (!res.ok) {
+              videoUploadStatus.className = 'status error';
+              videoUploadStatus.textContent = data.error || 'Không thể xử lý video tải lên.';
+              return;
+            }
+            videoUploadStatus.textContent =
+              data.mode === 'KEEP_TRANSCRIPT'
+                ? 'Đã bóc băng & giữ nguyên lời thoại. Hãy xem lại bên dưới trước khi bấm Làm video!'
+                : 'Đã rút ý tưởng từ video và viết lại kịch bản gốc mới. Hãy xem lại bên dưới!';
+            renderScriptPreview(data);
+          } catch (err) {
+            videoUploadStatus.className = 'status error';
+            videoUploadStatus.textContent = 'Lỗi kết nối: ' + (err && err.message ? err.message : String(err));
+          } finally {
+            uploadVideoBtn.disabled = false;
+          }
+        });
+      }
 
       rewriteBtn.addEventListener('click', async () => {
         if (!currentJobId) return;
@@ -797,6 +915,201 @@ export function renderTopicInputPageHtml(vm: TopicInputPageViewModel): string {
       });
 
       renderPage();
+    })();
+
+    (function initVoicePreviewAndSelector() {
+      const hiddenVoiceInput = document.getElementById('voiceId');
+      const cards = Array.from(document.querySelectorAll('[data-voice-card]'));
+      const radios = Array.from(document.querySelectorAll('input[name="voiceChoice"]'));
+      const toggleBtns = Array.from(document.querySelectorAll('[data-preview-toggle]'));
+      const replayBtns = Array.from(document.querySelectorAll('[data-preview-replay]'));
+      const stopBtns = Array.from(document.querySelectorAll('[data-preview-stop]'));
+      if (!hiddenVoiceInput || cards.length === 0) return;
+
+      const blobUrls = new Map();
+      const durations = new Map();
+      let activeVoiceId = null;
+      let activeAudio = null;
+
+      radios.forEach((r) => {
+        r.addEventListener('change', () => {
+          if (!r.checked) return;
+          hiddenVoiceInput.value = r.value;
+          cards.forEach((c) => {
+            c.classList.toggle('selected', c.getAttribute('data-voice-card') === r.value);
+          });
+        });
+      });
+
+      function getEls(vid) {
+        return {
+          toggle: document.querySelector('[data-preview-toggle="' + vid + '"]'),
+          replay: document.querySelector('[data-preview-replay="' + vid + '"]'),
+          stop: document.querySelector('[data-preview-stop="' + vid + '"]'),
+          status: document.querySelector('[data-preview-status="' + vid + '"]'),
+        };
+      }
+
+      function resetUi(vid) {
+        const els = getEls(vid);
+        if (els.toggle) {
+          els.toggle.disabled = false;
+          els.toggle.textContent = '▶ Nghe thử';
+        }
+        if (els.stop) els.stop.classList.add('hidden');
+        if (els.replay) els.replay.classList.toggle('hidden', !blobUrls.has(vid));
+        if (els.status && !els.status.classList.contains('error')) {
+          els.status.className = 'voice-preview-status';
+          els.status.textContent = durations.has(vid) ? 'Đã tải mẫu (' + durations.get(vid) + 's)' : '';
+        }
+      }
+
+      function stopCurrent() {
+        if (activeAudio) {
+          try {
+            activeAudio.pause();
+            activeAudio.currentTime = 0;
+          } catch {}
+          activeAudio = null;
+        }
+        if (activeVoiceId) {
+          const prev = activeVoiceId;
+          activeVoiceId = null;
+          resetUi(prev);
+        }
+      }
+
+      async function playVoice(vid, forceRestart) {
+        if (activeVoiceId === vid && activeAudio && !forceRestart) {
+          if (activeAudio.paused) {
+            await activeAudio.play().catch(() => {});
+            const els = getEls(vid);
+            if (els.toggle) els.toggle.textContent = '⏸ Tạm dừng';
+            if (els.stop) els.stop.classList.remove('hidden');
+            if (els.status) {
+              els.status.className = 'voice-preview-status playing';
+              els.status.textContent = 'Đang phát mẫu giọng...';
+            }
+          } else {
+            activeAudio.pause();
+            const els = getEls(vid);
+            if (els.toggle) els.toggle.textContent = '▶ Tiếp tục';
+            if (els.status) {
+              els.status.className = 'voice-preview-status';
+              els.status.textContent = 'Đã tạm dừng.';
+            }
+          }
+          return;
+        }
+
+        // Only one preview plays at a time
+        stopCurrent();
+        const els = getEls(vid);
+        if (els.status) {
+          els.status.className = 'voice-preview-status';
+          els.status.textContent = 'Đang tạo/tải mẫu giọng...';
+        }
+        if (els.toggle) {
+          els.toggle.disabled = true;
+          els.toggle.textContent = 'Đang tải...';
+        }
+
+        try {
+          let objUrl = blobUrls.get(vid);
+          let cacheTag = '';
+          if (!objUrl) {
+            const res = await fetch('/api/voices/preview/' + encodeURIComponent(vid));
+            if (!res.ok) {
+              const errData = await res.json().catch(() => ({}));
+              throw new Error(errData.error || 'Không thể tải mẫu giọng (' + res.status + ')');
+            }
+            const durHeader = res.headers.get('X-Voice-Duration-S');
+            if (durHeader) durations.set(vid, durHeader);
+            cacheTag = res.headers.get('X-Voice-Preview-Cache') === 'HIT' ? ' (cache)' : '';
+            const blob = await res.blob();
+            objUrl = URL.createObjectURL(blob);
+            blobUrls.set(vid, objUrl);
+          }
+
+          const audio = new Audio(objUrl);
+          activeAudio = audio;
+          activeVoiceId = vid;
+
+          audio.addEventListener('ended', () => {
+            if (activeAudio !== audio) return;
+            activeAudio = null;
+            activeVoiceId = null;
+            resetUi(vid);
+            const cur = getEls(vid);
+            if (cur.status) {
+              cur.status.className = 'voice-preview-status';
+              cur.status.textContent = 'Đã phát xong' + (durations.has(vid) ? ' (' + durations.get(vid) + 's)' : '') + '.';
+            }
+          });
+
+          audio.addEventListener('error', () => {
+            if (activeAudio !== audio) return;
+            activeAudio = null;
+            activeVoiceId = null;
+            const cur = getEls(vid);
+            if (cur.toggle) {
+              cur.toggle.disabled = false;
+              cur.toggle.textContent = '▶ Nghe thử';
+            }
+            if (cur.stop) cur.stop.classList.add('hidden');
+            if (cur.status) {
+              cur.status.className = 'voice-preview-status error';
+              cur.status.textContent = 'Lỗi phát âm thanh mẫu.';
+            }
+          });
+
+          await audio.play();
+          if (els.toggle) {
+            els.toggle.disabled = false;
+            els.toggle.textContent = '⏸ Tạm dừng';
+          }
+          if (els.replay) els.replay.classList.remove('hidden');
+          if (els.stop) els.stop.classList.remove('hidden');
+          if (els.status) {
+            els.status.className = 'voice-preview-status playing';
+            els.status.textContent = 'Đang phát' + (durations.has(vid) ? ' (' + durations.get(vid) + 's)' : '') + cacheTag + '...';
+          }
+        } catch (err) {
+          activeAudio = null;
+          activeVoiceId = null;
+          if (els.toggle) {
+            els.toggle.disabled = false;
+            els.toggle.textContent = '▶ Nghe thử';
+          }
+          if (els.stop) els.stop.classList.add('hidden');
+          if (els.status) {
+            els.status.className = 'voice-preview-status error';
+            els.status.textContent = 'Lỗi: ' + (err && err.message ? err.message : String(err));
+          }
+        }
+      }
+
+      toggleBtns.forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          playVoice(btn.getAttribute('data-preview-toggle'), false);
+        });
+      });
+      replayBtns.forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          playVoice(btn.getAttribute('data-preview-replay'), true);
+        });
+      });
+      stopBtns.forEach((btn) => {
+        btn.addEventListener('click', (e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          stopCurrent();
+        });
+      });
     })();
   </script>
 </body>

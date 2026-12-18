@@ -3,12 +3,15 @@ import { join } from 'node:path';
 import { eq } from 'drizzle-orm';
 import {
   CloudflareWorkersAiImageAdapter,
+  FallbackImageProvider,
   GeminiNativeImageAdapter,
   OpenAiCompatibleImageAdapter,
+  PollinationsImageAdapter,
 } from '../adapters/image-provider.js';
+import type { ImageGenerationProvider } from '../ports/providers.js';
 import { OpenAiCompatibleLlmAdapter } from '../adapters/llm-provider.js';
 import { FasterWhisperAlignmentAdapter } from '../adapters/speech-alignment-provider.js';
-import { EdgeTtsAdapter } from '../adapters/tts-provider.js';
+import { RoutingTtsAdapter } from '../adapters/tts-provider.js';
 import { AppDatabase, SqliteClient } from '../db/client.js';
 import { jobEventLogs, reelJobs } from '../db/schema.js';
 import { MusicAssetMetadata, MusicMood } from '../domain/music-schemas.js';
@@ -19,25 +22,93 @@ import { JobService } from './job-service.js';
 import { PipelineProviders, ProductionPipelineService } from './production-pipeline-service.js';
 
 export function createDefaultProductionProviders(): PipelineProviders {
+  const hasCloudflareCreds = Boolean(process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN);
+  const hasGeminiCreds = Boolean(process.env.GEMINI_API_KEY);
+  const kiraBaseUrl =
+    process.env.KIRA_IMAGE_BASE_URL ??
+    ((process.env.IMAGE_BASE_URL ?? '').includes('kiraai.vn') ? process.env.IMAGE_BASE_URL : undefined);
+  const kiraApiKey =
+    process.env.KIRA_IMAGE_API_KEY ??
+    (kiraBaseUrl ? process.env.IMAGE_API_KEY : undefined);
+  const hasKiraCreds = Boolean(kiraBaseUrl && kiraApiKey);
+  const rawImageModel = process.env.IMAGE_MODEL ?? '';
+  const kiraModel =
+    process.env.KIRA_IMAGE_MODEL ??
+    (rawImageModel && !rawImageModel.startsWith('@cf/') ? rawImageModel : 'gemini-2.5-flash-image');
+
+  const isKiraConfigured = hasKiraCreds;
   const useCloudflare =
-    process.env.IMAGE_PROVIDER === 'cloudflare' ||
-    (process.env.IMAGE_MODEL ?? '').startsWith('@cf/') ||
-    Boolean(process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN);
-  const useGeminiImage =
-    !useCloudflare &&
-    (process.env.IMAGE_PROVIDER === 'gemini' ||
-      (process.env.IMAGE_MODEL ?? '').startsWith('gemini-') ||
-      (process.env.IMAGE_BASE_URL ?? '').includes('generativelanguage.googleapis.com'));
-  const imageAdapter = useCloudflare
+    hasCloudflareCreds &&
+    (process.env.IMAGE_PROVIDER === 'cloudflare' ||
+      rawImageModel.startsWith('@cf/') ||
+      !isKiraConfigured ||
+      hasGeminiCreds);
+  const useGeminiImage = !useCloudflare && hasGeminiCreds;
+
+  const primaryImageAdapter: ImageGenerationProvider = useCloudflare
     ? new CloudflareWorkersAiImageAdapter()
     : useGeminiImage
       ? new GeminiNativeImageAdapter()
-      : new OpenAiCompatibleImageAdapter();
+      : new OpenAiCompatibleImageAdapter({
+          apiKey: kiraApiKey ?? process.env.IMAGE_API_KEY,
+          baseUrl: kiraBaseUrl ?? process.env.IMAGE_BASE_URL,
+          model: hasKiraCreds ? kiraModel : rawImageModel || undefined,
+        });
+
+  const fallbackAdapters: ImageGenerationProvider[] = [];
+  if (!useCloudflare && hasCloudflareCreds) {
+    fallbackAdapters.push(new CloudflareWorkersAiImageAdapter());
+  }
+  const cfBackupAccountId = process.env.CLOUDFLARE_BACKUP_ACCOUNT_ID?.trim();
+  const cfBackupApiToken = process.env.CLOUDFLARE_BACKUP_API_TOKEN?.trim();
+  if (
+    cfBackupAccountId &&
+    cfBackupApiToken &&
+    cfBackupAccountId !== process.env.CLOUDFLARE_ACCOUNT_ID?.trim()
+  ) {
+    fallbackAdapters.push(
+      new CloudflareWorkersAiImageAdapter({
+        accountId: cfBackupAccountId,
+        apiToken: cfBackupApiToken,
+        name: 'cloudflare-workers-ai-image-backup',
+      }),
+    );
+  }
+  if (!useGeminiImage && hasGeminiCreds) {
+    fallbackAdapters.push(new GeminiNativeImageAdapter());
+  }
+  const pollinationsEnabled =
+    process.env.POLLINATIONS_ENABLED !== 'false' && Boolean(process.env.POLLINATIONS_API_KEY);
+  if (pollinationsEnabled) {
+    fallbackAdapters.push(new PollinationsImageAdapter());
+  }
+  // Last-resort fallback: Kira AI (only called after free providers fail)
+  if ((useCloudflare || useGeminiImage) && hasKiraCreds) {
+    fallbackAdapters.push(
+      new OpenAiCompatibleImageAdapter({
+        apiKey: kiraApiKey,
+        baseUrl: kiraBaseUrl,
+        model: kiraModel,
+      }),
+    );
+  } else if (
+    (useCloudflare || useGeminiImage) &&
+    process.env.IMAGE_API_KEY &&
+    !rawImageModel.startsWith('@cf/')
+  ) {
+    fallbackAdapters.push(new OpenAiCompatibleImageAdapter());
+  }
+
+  const imageAdapter =
+    fallbackAdapters.length > 0
+      ? new FallbackImageProvider(primaryImageAdapter, fallbackAdapters)
+      : primaryImageAdapter;
+  console.log(`[image-providers] Active chain: ${imageAdapter.name}`);
 
   return {
     llm: new OpenAiCompatibleLlmAdapter(),
     imageGen: imageAdapter,
-    tts: new EdgeTtsAdapter(),
+    tts: new RoutingTtsAdapter(),
     speechAlignment: new FasterWhisperAlignmentAdapter(),
     readiness: [
       {
@@ -56,10 +127,10 @@ export function createDefaultProductionProviders(): PipelineProviders {
       },
       {
         role: 'TTS',
-        providerName: 'edge-tts',
+        providerName: 'multi-tts-router',
         tier: 'PRODUCTION',
         commercialLicensed: true,
-        notes: 'Uses approved Vietnamese voices (vi-VN-NamMinhNeural / vi-VN-HoaiMyNeural)',
+        notes: 'Routes Edge TTS (vi-VN-NamMinhNeural / vi-VN-HoaiMyNeural) and local VieNeu-TTS (vieneu:Thái Sơn / vieneu:Adam, Apache 2.0)',
       },
       {
         role: 'SPEECH_ALIGNMENT',
@@ -89,6 +160,8 @@ export class PipelineWorker {
   private readonly mode: ExecutionMode;
   private readonly outputBaseDir: string;
   private readonly llmProvider: PipelineProviders['llm'];
+  private readonly ttsProvider: PipelineProviders['tts'];
+  private readonly speechAlignmentProvider: PipelineProviders['speechAlignment'];
   private readonly availableMusicTracks: MusicAssetMetadata[];
   private readonly defaultMood: MusicMood;
   private readonly pollIntervalMs: number;
@@ -109,6 +182,8 @@ export class PipelineWorker {
     this.pollIntervalMs = options.pollIntervalMs ?? 3000;
     const resolvedProviders = options.providers ?? createDefaultProductionProviders();
     this.llmProvider = resolvedProviders.llm;
+    this.ttsProvider = resolvedProviders.tts;
+    this.speechAlignmentProvider = resolvedProviders.speechAlignment;
     this.pipelineSvc = new ProductionPipelineService(
       db,
       sqlite,
@@ -122,6 +197,14 @@ export class PipelineWorker {
 
   getLlmProvider(): PipelineProviders['llm'] {
     return this.llmProvider;
+  }
+
+  getTtsProvider(): PipelineProviders['tts'] {
+    return this.ttsProvider;
+  }
+
+  getSpeechAlignmentProvider(): PipelineProviders['speechAlignment'] {
+    return this.speechAlignmentProvider;
   }
 
   start(): void {

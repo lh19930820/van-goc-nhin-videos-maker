@@ -71,6 +71,7 @@ export interface PipelineCheckpoint {
   completedStages: PipelineStage[];
   stageDurationsMs: Partial<Record<PipelineStage, number>>;
   topicSnapshot?: TopicInput;
+  sourceVideoMode?: 'REWRITE_ORIGINAL' | 'KEEP_TRANSCRIPT';
   scriptVersionId?: string;
   scriptContent?: ScriptContent;
   coverHookTitle?: HookTitle;
@@ -266,6 +267,19 @@ export class ProductionPipelineService {
 
     if (
       await runStage('SCRIPT_GENERATION', async () => {
+        // Never overwrite verbatim/human-edited scripts (e.g. KEEP_TRANSCRIPT mode) on retry/restart
+        const versions = this.scriptSvc.getScriptVersions(input.jobId);
+        const preserved = [...versions]
+          .reverse()
+          .find((v) => v.providerName === 'whisper-verbatim' || v.providerName === 'human-editor');
+        if (preserved?.contentJson && (cp.sourceVideoMode === 'KEEP_TRANSCRIPT' || preserved.providerName === 'whisper-verbatim')) {
+          cp.scriptVersionId = preserved.id;
+          cp.scriptContent = JSON.parse(preserved.contentJson) as ScriptContent;
+          return;
+        }
+        if (cp.sourceVideoMode === 'KEEP_TRANSCRIPT' && cp.scriptVersionId && cp.scriptContent) {
+          return;
+        }
         const gen = await this.scriptSvc.generateScript(input.jobId, cp.topicSnapshot ?? validatedTopicInput);
         cp.scriptVersionId = gen.scriptVersion.id;
         cp.scriptContent = gen.content;

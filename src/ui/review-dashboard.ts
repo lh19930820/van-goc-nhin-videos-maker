@@ -9,6 +9,7 @@ export interface ReviewDashboardViewModel {
   scriptTitle: string;
   narrationText: string;
   subtitlePreview: string;
+  reelCaption?: string;
   durationS: number;
   width: number;
   height: number;
@@ -209,12 +210,23 @@ export function renderReviewDashboardHtml(vm: ReviewDashboardViewModel): string 
 
     <section>
       <div class="card">
-        <h2>Hook Title & Script</h2>
-        <div style="font-size:15px;font-weight:600;color:#fff;margin-bottom:8px;">${escapeHtml(vm.hookTitleText)}</div>
-        <div style="font-size:13px;color:var(--muted);margin-bottom:6px;">Script: ${escapeHtml(vm.scriptTitle)}</div>
-        <pre>${escapeHtml(vm.narrationText)}</pre>
+        <h2>Hook Title & Script (Chỉnh sửa &amp; Làm lại)</h2>
+        <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;" for="editHookTitleInput">Hook Title (hiển thị trên video)</label>
+        <input id="editHookTitleInput" type="text" value="${escapeHtml(vm.hookTitleText)}" />
+        <div style="font-size:12px;color:var(--muted);margin:6px 0;">Script gốc: ${escapeHtml(vm.scriptTitle)}</div>
+        <label style="display:block;font-size:12px;color:var(--muted);margin-bottom:4px;" for="editScriptBox">Lời đọc (Script)</label>
+        <textarea id="editScriptBox" rows="6">${escapeHtml(vm.narrationText)}</textarea>
         <h2>Subtitle Preview</h2>
         <pre>${escapeHtml(vm.subtitlePreview)}</pre>
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-top:14px;margin-bottom:6px;">
+          <h2 style="margin:0;">Caption Facebook Reels chuẩn SEO</h2>
+          <button id="copyReelCaptionBtn" type="button" style="background:#374151;color:#fff;padding:6px 12px;font-size:12px;" onclick="copyReelCaption(this)">Copy Caption</button>
+        </div>
+        <textarea id="reelCaptionBox" rows="5" placeholder="Caption đăng Facebook Reels...">${escapeHtml(vm.reelCaption ?? '')}</textarea>
+        <div class="actions" style="margin-top:12px;">
+          <button id="remakeVideoBtn" type="button" style="background:#2563eb;color:#fff;" onclick="remakeVideoWithEdits()">Cập nhật &amp; Làm lại video</button>
+        </div>
+        <div id="remakeStatusMsg" style="margin-top:8px;font-size:13px;"></div>
       </div>
 
       <div class="card">
@@ -314,16 +326,75 @@ export function renderReviewDashboardHtml(vm: ReviewDashboardViewModel): string 
       if (res.ok) location.reload();
     }
 
+    async function copyReelCaption(btnEl) {
+      const box = document.getElementById('reelCaptionBox');
+      const txt = box ? String(box.value || '').trim() : '';
+      if (!txt) return;
+      try {
+        await navigator.clipboard.writeText(txt);
+        const orig = btnEl.textContent;
+        btnEl.textContent = 'Đã copy!';
+        setTimeout(() => { btnEl.textContent = orig; }, 1800);
+      } catch {
+        box.select();
+        document.execCommand('copy');
+      }
+    }
+
+    async function remakeVideoWithEdits() {
+      const btn = document.getElementById('remakeVideoBtn');
+      const msg = document.getElementById('remakeStatusMsg');
+      const hookEl = document.getElementById('editHookTitleInput');
+      const scriptEl = document.getElementById('editScriptBox');
+      const captionEl = document.getElementById('reelCaptionBox');
+      const hookTitleText = hookEl ? String(hookEl.value || '').trim() : '';
+      const narrationText = scriptEl ? String(scriptEl.value || '').trim() : '';
+      const captionText = captionEl ? String(captionEl.value || '').trim() : '';
+      if (hookTitleText.length < 2 || narrationText.length < 10) {
+        msg.style.color = '#f87171';
+        msg.textContent = 'Hook Title và Lời đọc không được để trống.';
+        return;
+      }
+      btn.disabled = true;
+      msg.style.color = '#9ca3af';
+      msg.textContent = 'Đang lưu chỉnh sửa và xếp hàng làm lại video...';
+      try {
+        const res = await fetch('/api/reviews/${escapeHtml(vm.videoVersionId)}/remake', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ hookTitleText, narrationText, captionText })
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          msg.style.color = '#f87171';
+          msg.textContent = 'Lỗi: ' + (data.error || res.status);
+          btn.disabled = false;
+          return;
+        }
+        msg.style.color = '#4ade80';
+        msg.innerHTML = 'Đã đưa vào hàng đợi làm lại video! <a href="/" style="color:#60a5fa;text-decoration:underline;">Về trang chủ theo dõi tiến độ</a>';
+      } catch (err) {
+        msg.style.color = '#f87171';
+        msg.textContent = 'Lỗi kết nối: ' + (err && err.message ? err.message : String(err));
+        btn.disabled = false;
+      }
+    }
+
     async function schedulePublish() {
       const btn = document.getElementById('publishBtn');
       const msg = document.getElementById('publishStatusMsg');
+      const captionBox = document.getElementById('reelCaptionBox');
+      const captionVal = captionBox ? String(captionBox.value || '').trim() : '';
       btn.disabled = true;
       msg.textContent = 'Đang xếp lịch đăng Facebook Reels...';
       try {
         const res = await fetch('/api/publish/schedule', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ videoVersionId: '${escapeHtml(vm.videoVersionId)}' })
+          body: JSON.stringify({
+            videoVersionId: '${escapeHtml(vm.videoVersionId)}',
+            ...(captionVal ? { caption: captionVal } : {})
+          })
         });
         const data = await res.json();
         if (!res.ok) {
