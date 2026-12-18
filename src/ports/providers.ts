@@ -5,7 +5,8 @@ export class ProviderError extends Error {
     public readonly category: ErrorCategory,
     public readonly provider: string,
     message: string,
-    public readonly cause?: unknown
+    public readonly cause?: unknown,
+    public readonly retryAfterMs?: number
   ) {
     super(`[${provider}][${category}] ${message}`);
     this.name = 'ProviderError';

@@ -55,6 +55,7 @@ export class ImageGenerationService {
       characterProfile?: CharacterProfile;
       retryPolicy?: RetryPolicy;
       expectedAspectRatio?: number;
+      sceneDelayMs?: number;
     } = {}
   ): Promise<GeneratedSceneImageResult[]> {
     const sv = this.db.select().from(scriptVersions).where(eq(scriptVersions.id, scriptVersionId)).get();
@@ -82,8 +83,14 @@ export class ImageGenerationService {
     }
 
     const policy: RetryPolicy = options.retryPolicy ?? { maxRetries: 2, timeoutMs: 30000, backoffMs: 100 };
+    const envDelay = Number(process.env.IMAGE_SCENE_DELAY_MS);
+    const defaultDelay = this.imageProvider.name.includes('cloudflare') ? 2500 : 0;
+    const sceneDelayMs =
+      options.sceneDelayMs ??
+      (Number.isFinite(envDelay) && envDelay >= 0 ? envDelay : defaultDelay);
     const results: GeneratedSceneImageResult[] = [];
     this.lastRegenerations = [];
+    let generatedCount = 0;
     let primaryCharacterRefPath = character.referenceImagePath;
     const isDynamicStory = Boolean(storyboard.characterProfiles?.length || storyboard.visualStyle);
 
@@ -139,6 +146,10 @@ export class ImageGenerationService {
         continue;
       }
 
+      if (generatedCount > 0 && sceneDelayMs > 0) {
+        await new Promise((r) => setTimeout(r, sceneDelayMs));
+      }
+
       let genRes: { assetPath: string; width: number; height: number; modelVersion: string } | undefined;
       let lastErr: unknown;
       for (let attempt = 0; attempt <= policy.maxRetries; attempt++) {
@@ -150,14 +161,21 @@ export class ImageGenerationService {
             idempotencyKey: inputHash,
             policy
           });
+          generatedCount += 1;
           lastErr = undefined;
           break;
         } catch (err) {
           lastErr = err;
-          const isRetryable = err instanceof ProviderError && err.category === 'RETRYABLE_TRANSIENT';
+          const isRateLimited = err instanceof ProviderError && err.category === 'RATE_LIMITED_429';
+          const isRetryable =
+            isRateLimited ||
+            (err instanceof ProviderError && err.category === 'RETRYABLE_TRANSIENT');
           if (!isRetryable || attempt === policy.maxRetries) throw err;
-          if (policy.backoffMs > 0) {
-            await new Promise((r) => setTimeout(r, policy.backoffMs * (attempt + 1)));
+          const delayMs = isRateLimited
+            ? Math.min(30000, err.retryAfterMs ?? Math.max(policy.backoffMs, 5000) * Math.pow(2, attempt))
+            : policy.backoffMs * (attempt + 1);
+          if (delayMs > 0) {
+            await new Promise((r) => setTimeout(r, delayMs));
           }
         }
       }
