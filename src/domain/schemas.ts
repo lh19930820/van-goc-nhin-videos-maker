@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { VoiceIdSchema } from './audio-schemas.js';
 
 export const JobStatusSchema = z.enum([
   'PENDING',
@@ -72,7 +73,7 @@ export const CreateReelJobInputSchema = z.object({
   targetAudience: z.string().trim().optional(),
   preferredAngle: z.string().trim().optional(),
   coreMessage: z.string().trim().optional(),
-  voiceId: z.enum(['vi-VN-NamMinhNeural', 'vi-VN-HoaiMyNeural']).optional(),
+  voiceId: VoiceIdSchema.optional(),
 });
 export type CreateReelJobInput = z.infer<typeof CreateReelJobInputSchema>;
 

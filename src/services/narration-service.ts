@@ -137,12 +137,14 @@ export class NarrationService {
     const rate = options.rate ?? LOCKED_VGN_VOICE.rate;
     const outputDir = options.outputDir ?? join('data', 'audio', jobId);
     mkdirSync(outputDir, { recursive: true });
-    const outputPath = join(outputDir, `${scriptVersionId}_v${sv.version}_${voiceId}.mp3`);
+    const safeVoiceId = voiceId.replace(/[^a-zA-Z0-9_-]+/g, '_');
+    const outputPath = join(outputDir, `${scriptVersionId}_v${sv.version}_${safeVoiceId}.mp3`);
     if (existsSync(outputPath)) {
       unlinkSync(outputPath);
     }
 
-    const policy: RetryPolicy = options.retryPolicy ?? { maxRetries: 3, timeoutMs: 60000, backoffMs: 1500 };
+    const defaultBackoffScheduleMs = [3000, 6000, 10000, 15000, 20000, 25000];
+    const policy: RetryPolicy = options.retryPolicy ?? { maxRetries: 6, timeoutMs: 60000, backoffMs: 3000 };
     let synthRes: { filePath: string; durationSeconds: number; checksum: string } | undefined;
     let lastErr: unknown;
     for (let attempt = 0; attempt <= policy.maxRetries; attempt++) {
@@ -160,8 +162,14 @@ export class NarrationService {
         lastErr = err;
         const isRetryable = err instanceof ProviderError && err.category === 'RETRYABLE_TRANSIENT';
         if (!isRetryable || attempt === policy.maxRetries) throw err;
-        if (policy.backoffMs > 0) {
-          await new Promise((r) => setTimeout(r, policy.backoffMs * (attempt + 1)));
+        const delayMs = options.retryPolicy
+          ? policy.backoffMs * (attempt + 1)
+          : (defaultBackoffScheduleMs[attempt] ?? 25000);
+        if (delayMs > 0) {
+          console.warn(
+            `[narration] ${voiceId} transient TTS failure (attempt ${attempt + 1}/${policy.maxRetries + 1}); retrying in ${Math.round(delayMs / 1000)}s`,
+          );
+          await new Promise((r) => setTimeout(r, delayMs));
         }
       }
     }

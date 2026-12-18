@@ -1,5 +1,15 @@
 import { z } from 'zod';
 
+export const SUPPORTED_VOICE_IDS = [
+  'vi-VN-NamMinhNeural',
+  'vi-VN-HoaiMyNeural',
+  'vieneu:Thái Sơn',
+  'vieneu:Adam',
+] as const;
+
+export const VoiceIdSchema = z.enum(SUPPORTED_VOICE_IDS);
+export type VoiceId = z.infer<typeof VoiceIdSchema>;
+
 export const LOCKED_VGN_VOICE = {
   provider: 'edge-tts',
   voiceId: 'vi-VN-NamMinhNeural',
