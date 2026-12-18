@@ -1,5 +1,61 @@
 import { LlmProvider, ProviderCapabilities, ProviderError, RetryPolicy } from '../ports/providers.js';
 
+export function repairJsonOutsideStrings(raw: string): string {
+  const noCtrl = raw.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '');
+  let out = '';
+  let inString = false;
+  let escaped = false;
+  for (let i = 0; i < noCtrl.length; i++) {
+    const ch = noCtrl[i]!;
+    if (inString) {
+      if (escaped) {
+        out += ch;
+        escaped = false;
+      } else if (ch === '\\') {
+        out += ch;
+        escaped = true;
+      } else if (ch === '"') {
+        out += ch;
+        inString = false;
+      } else if (ch === '\n') {
+        out += '\\n';
+      } else if (ch === '\r') {
+        // skip CR inside JSON string
+      } else {
+        out += ch;
+      }
+      continue;
+    }
+
+    if (ch === '"') {
+      inString = true;
+      out += ch;
+    } else if (ch === '/' && noCtrl[i + 1] === '/') {
+      while (i < noCtrl.length && noCtrl[i] !== '\n') i++;
+      out += '\n';
+    } else if (ch === '/' && noCtrl[i + 1] === '*') {
+      i += 2;
+      while (i < noCtrl.length && !(noCtrl[i] === '*' && noCtrl[i + 1] === '/')) i++;
+      i += 1;
+    } else {
+      out += ch;
+    }
+  }
+
+  // Strip duplicate commas & trailing commas outside strings, and quote unquoted keys
+  let prev = '';
+  let cur = out;
+  while (cur !== prev) {
+    prev = cur;
+    cur = cur
+      .replace(/,\s*,+/g, ',')
+      .replace(/,\s*([}\]])/g, '$1');
+  }
+  return cur
+    .replace(/([{,]\s*)'([A-Za-z_][A-Za-z0-9_]*)'\s*:/g, '$1"$2":')
+    .replace(/([{,]\s*)([A-Za-z_][A-Za-z0-9_]*)\s*:/g, '$1"$2":');
+}
+
 export class OpenAiCompatibleLlmAdapter implements LlmProvider {
   readonly name = 'openai-compatible-llm';
   readonly capabilities: ProviderCapabilities = {};
@@ -102,10 +158,7 @@ export class OpenAiCompatibleLlmAdapter implements LlmProvider {
             try {
               return tryParse(sliced);
             } catch {
-              // Repair common trailing commas and stray control chars
-              const repaired = sliced
-                .replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F]/g, '')
-                .replace(/,\s*([}\]])/g, '$1');
+              const repaired = repairJsonOutsideStrings(sliced);
               try {
                 return tryParse(repaired);
               } catch (repairErr) {
@@ -118,10 +171,16 @@ export class OpenAiCompatibleLlmAdapter implements LlmProvider {
                   );
                 }
                 const errMsg = repairErr instanceof Error ? repairErr.message : String(repairErr);
+                const posMatch = errMsg.match(/position\s+(\d+)/i);
+                const pos = posMatch ? Number(posMatch[1]) : -1;
+                const snippet =
+                  pos >= 0
+                    ? ` | near: ${repaired.slice(Math.max(0, pos - 60), pos + 60).replace(/\s+/g, ' ')}`
+                    : '';
                 throw new ProviderError(
                   'VALIDATION_ERROR',
                   this.name,
-                  `LLM returned invalid JSON for ${input.schemaName} (finish_reason=${finishReason ?? 'unknown'}): ${errMsg}`,
+                  `LLM returned invalid JSON for ${input.schemaName} (finish_reason=${finishReason ?? 'unknown'}): ${errMsg}${snippet}`,
                   repairErr,
                 );
               }

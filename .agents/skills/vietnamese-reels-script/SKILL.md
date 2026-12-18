@@ -355,10 +355,32 @@ Avoid generic phrases such as:
 
 These phrases may be used only when supported by a specific and meaningful context.
 
+## Strict Anti-AI Vocabulary & TTS Rhythm (Bắt buộc tuân thủ)
+
+- **Từ vựng CẤM TUYỆT ĐỐI (tránh mùi văn mẫu/giáo điều):** "hành trình", "chữa lành", "thức tỉnh", "giá trị cốt lõi", "tỏa sáng", "vượt qua nghịch cảnh", "bài học đắt giá", "không bao giờ là quá muộn", "hãy yêu thương bản thân", "cuộc đời là một chuyến đi".
+- **Cấm giọng điệu dạy đời:** Hạn chế tối đa các cụm từ mệnh lệnh như "bạn hãy", "bạn cần phải", "chúng ta nên". Chuyển sang giọng thủ thỉ, quan sát khách quan hoặc đối thoại nội tâm.
+- **Độ dài câu tối ưu cho TTS:** Mỗi câu thoại hoàn chỉnh không vượt quá 18–20 từ. Tách câu dài thành 2 câu ngắn có nhịp đối lập để giọng đọc AI có khoảng nghỉ tự nhiên, không bị hụt hơi hay đọc đều đều.
+- **Cấm mở đầu bằng câu hỏi tu từ sáo rỗng:** Không dùng "Bạn đã bao giờ...", "Có bao giờ bạn tự hỏi..." ở câu Hook đầu tiên. Mở thẳng bằng một nhận định sắc lẹm hoặc một hành động cụ thể.
+
+## Direct-Mirror POV ("Bạn") vs. Named Character
+
+Do not force a fictional named character (e.g., "Nam, 25 tuổi...") when the topic is psychological, philosophical, or about social behavior.
+
+- Prefer a **direct-mirror second-person POV (`bạn`)** anchored in recognizable everyday micro-behaviors (e.g., *"Cười hùa theo những câu chuyện bạn chẳng thấy thú vị... bấm nút thích mọi bài đăng..."*) when direct self-recognition is stronger than third-person plot.
+- Reserve named characters for topics that genuinely benefit from dialogue, interpersonal conflict, or a multi-step event sequence.
+
+## Rhythmic Contrast (Antithesis) & Micro-Detail Anchoring
+
+Make spoken voiceover punchy, memorable, and visual:
+
+- **Two-part rhythmic contrast:** Pair sharp opposites in short, balanced clauses (e.g., *khi tay trắng ↔ một khi thành công*, *lúc nể ↔ lúc khinh*, *ngoài đám đông ↔ lúc tắt màn hình*).
+- **Modern micro-detail anchoring:** Replace vague emotional adjectives with one concrete everyday detail that creates an instant mental picture (e.g., *"màn hình điện thoại tắt đi, căn phòng trọ chìm vào tĩnh lặng"*).
+
 ## Memorable Ending
 
 The ending should leave viewers with at least one of:
 
+- A **quotable 12–20 word closing insight** distilling the story's core contrast (e.g., *"Cô đơn chưa bao giờ đáng sợ bằng việc ở giữa đám đông mà chẳng biết mình là ai."*).
 - A new perspective.
 - An emotionally resonant thought.
 - A meaningful question.
@@ -616,6 +638,16 @@ Follow this workflow for every script request:
 
 ---
 
+## Golden Reference Example (Chuẩn mực văn phong & nhịp điệu)
+
+Dùng kịch bản sau làm chuẩn mực về độ ngắn gọn, tính hình ảnh và chiều sâu tâm lý (không sao chép nội dung, chỉ học nhịp điệu và cách dùng từ):
+
+- **Title:** CẦM BÀI ĐẸP NHƯNG TỰ ĐÁNH THUA
+- **Hook:** "Có một cảm giác còn tệ hơn cả việc gặp xui xẻo... Đó là đời chia cho bạn một bộ bài đẹp, nhưng chính tay bạn lại đánh dở."
+- **Narration_vi:** "Có một cảm giác còn tệ hơn cả việc gặp xui xẻo... Đó là đời chia cho bạn một bộ bài đẹp, nhưng chính tay bạn lại đánh dở. Bạn từng có sức khỏe, có tuổi trẻ, có những người thương mình thật lòng. Nhưng vì sự bốc đồng, vì cái tôi quá lớn, hay sự lười biếng nhất thời... bạn lần lượt đánh rơi từng quân bài tốt nhất. Cái giá đắt nhất của sự hối tiếc không phải là 'giá như', mà là biết rõ mình đã tự tay phá hỏng những gì từng có. Nhưng may mắn là, ván bài này chưa kết thúc. Thua ở nửa đầu không có nghĩa là thua cả ván. Xếp lại bài trên tay, bớt nóng vội lại, và đánh thật chắc ở những lượt tiếp theo."
+
+---
+
 # 12. Output Schema
 
 Return the output strictly as valid JSON with the following keys.
@@ -644,7 +676,7 @@ Do not include Markdown fences or explanatory text outside the JSON.
     {
       "beat": 1,
       "time_range": "00:00 - 00:05",
-      "scene_intent": "Specific visual action and emotional intention for storyboard generation",
+      "scene_intent": "Describe a concrete visual action or symbolic metaphor (Show, Don't Tell), lighting mood, and character emotion. Never write abstract instructions like 'show sadness'.",
       "spoken_segment": "Matching part of narration_vi"
     }
   ],

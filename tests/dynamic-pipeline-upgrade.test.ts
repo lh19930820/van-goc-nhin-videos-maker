@@ -394,4 +394,22 @@ describe('Full Dynamic Pipeline Upgrade (Phases D1-D4)', () => {
       rmSync(dir, { recursive: true, force: true });
     }
   });
+
+  it('D7: repairJsonOutsideStrings fixes trailing/duplicate commas, comments, unquoted keys without breaking URLs', async () => {
+    const { repairJsonOutsideStrings } = await import('../src/adapters/llm-provider.js');
+    const broken = `{
+      // comment from LLM
+      visualStyle: "warm illustration",
+      "url": "https://example.com/a//b",
+      "scenes": [
+        { "sceneIndex": 0, },
+        ,
+      ],
+    }`;
+    const fixed = repairJsonOutsideStrings(broken);
+    const parsed = JSON.parse(fixed) as { visualStyle: string; url: string; scenes: Array<{ sceneIndex: number }> };
+    expect(parsed.visualStyle).toBe('warm illustration');
+    expect(parsed.url).toBe('https://example.com/a//b');
+    expect(parsed.scenes).toHaveLength(1);
+  });
 });

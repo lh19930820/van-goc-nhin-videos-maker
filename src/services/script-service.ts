@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { asc, eq, sql } from 'drizzle-orm';
 import type { AppDatabase, SqliteClient } from '../db/client.js';
-import { jobEventLogs, reelJobs, scriptVersions } from '../db/schema.js';
+import { fanpageConfigs, jobEventLogs, reelJobs, scriptVersions } from '../db/schema.js';
+import { sanitizeChannelOutroCta } from './video-ingest-service.js';
 import { ScriptQualityReport, ScriptQualityValidator } from '../domain/script-quality-validator.js';
 import {
   countVietnameseWords,
@@ -166,6 +167,21 @@ export class ScriptService {
       }
     }
 
+    const fpRow = this.db
+      .select({ brandName: fanpageConfigs.brandName })
+      .from(fanpageConfigs)
+      .where(eq(fanpageConfigs.id, job.fanpageId))
+      .get();
+    const brandName = fpRow?.brandName ?? 'Vạn Góc Nhìn';
+    content = {
+      ...content,
+      ending: sanitizeChannelOutroCta(content.ending, brandName),
+      segments: content.segments.map((s) => ({
+        ...s,
+        text: sanitizeChannelOutroCta(s.text, brandName),
+      })),
+    };
+
     const quality = this.validator.validate(content, input.targetDurationSeconds);
     if (quality.status === 'VALIDATION_ERROR') {
       throw new ProviderError(
@@ -192,6 +208,40 @@ export class ScriptService {
       inputHash
     });
 
+    return { scriptVersion, content, quality };
+  }
+
+  saveDraftScriptContent(
+    jobId: string,
+    rawContent: ScriptContent,
+    options: { promptVersion?: string; providerName?: string; modelVersion?: string } = {},
+  ): {
+    scriptVersion: typeof scriptVersions.$inferSelect;
+    content: ScriptContent;
+    quality: ScriptQualityReport;
+  } {
+    const content = ScriptContentSchema.parse(rawContent);
+    const quality = this.validator.validate(content);
+    if (quality.status === 'VALIDATION_ERROR') {
+      throw new ProviderError(
+        'VALIDATION_ERROR',
+        options.providerName ?? 'video-ingest',
+        `Script failed quality validation: ${quality.issues.map((i) => i.message).join('; ')}`,
+      );
+    }
+    const narrationVi = content.segments.map((s) => s.text).join(' ');
+    const inputHash = createHash('sha256').update(JSON.stringify(content), 'utf8').digest('hex');
+    const scriptVersion = this.insertNewVersion(jobId, {
+      title: content.title,
+      narrationVi,
+      subtitleText: narrationVi,
+      estimatedDurationS: content.estimatedDurationSeconds,
+      contentJson: JSON.stringify(content),
+      promptVersion: options.promptVersion ?? 'video-transcript-v1',
+      providerName: options.providerName ?? 'whisper-verbatim',
+      modelVersion: options.modelVersion ?? 'default',
+      inputHash,
+    });
     return { scriptVersion, content, quality };
   }
 

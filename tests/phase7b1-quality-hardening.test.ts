@@ -123,8 +123,8 @@ describe('Phase 7B.1 — Script Quality Hardening', () => {
     expect(validator.validate(withCta, 24).issues.some((i) => i.code === 'CTA_PRESENT_WARNING')).toBe(true);
   });
 
-  it('4. VGN prompt v2.4 includes brand principles, target audience 14-50, creative angle, storytelling craft, dynamic segments, and editorial critic 8/10', () => {
-    expect(VGN_SCRIPT_PROMPT_VERSION).toBe('vgn-script-v2.4');
+  it('4. VGN prompt v2.5 includes brand principles, target audience 14-50, creative angle, storytelling craft, dynamic segments, and editorial critic 8/10', () => {
+    expect(VGN_SCRIPT_PROMPT_VERSION).toBe('vgn-script-v2.5');
     const topicInput = TopicInputSchema.parse({ topic: 'Áp lực đồng trang lứa' });
     const prompt = buildVgnScriptPrompt(topicInput);
     expect(prompt).toContain('LỜI THOẠI VOICEOVER');

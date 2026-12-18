@@ -22,6 +22,7 @@ trigger: always_on
 - Analyze it before implementing image generation or video rendering. Record observable facts separately from assumptions.
 - Match the reference's visual language: illustration style, palette, composition, character proportions, scene rhythm, title treatment, subtitle treatment, transitions, motion, narration pace, and sound balance.
 - "Similar style" means a coherent visual/editorial treatment, not copying protected frames, exact artwork, dialogue, music, logos, or other assets.
+- When ingesting or transcribing uploaded/reference videos, automatically strip or replace any third-party channel names, subscribe/follow outro CTAs (e.g., "Hãy subscribe cho kênh ...", "Đăng ký kênh ...", "Theo dõi kênh ..."), watermarks, or creator handles with the active `fanpageConfigs.brandName`.
 - Do not invent details about the reference if the file is unavailable or cannot be inspected. Ask the user to attach it to the workspace.
 - Keep the approved reference analysis and brand settings as versioned, editable configuration rather than scattered constants.
 

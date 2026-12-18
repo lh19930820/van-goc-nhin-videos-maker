@@ -1,7 +1,7 @@
 import type { QualityIssue } from '../domain/script-quality-validator.js';
 import { TopicInput } from '../domain/script-schemas.js';
 
-export const VGN_SCRIPT_PROMPT_VERSION = 'vgn-script-v2.4';
+export const VGN_SCRIPT_PROMPT_VERSION = 'vgn-script-v2.5';
 
 export function buildVgnScriptPrompt(input: TopicInput): string {
   const lines = [
@@ -21,10 +21,12 @@ export function buildVgnScriptPrompt(input: TopicInput): string {
     `  * Style B (EMOTIONAL): Gia đình, cha mẹ-con cái, tình bạn, cô đơn, điều chưa nói -> "Mình thấy mình trong câu chuyện này."`,
     `  * Style C (SURPRISING): Nghịch lý, góc nhìn trái chiều, lầm tưởng -> "Khoan đã, liệu mình có đang nhìn nhận sai?"`,
     ``,
-    `2. NĂNG LỰC KỂ CHUYỆN & TÂM LÝ (Storytelling Craft — linh hoạt, KHÔNG ép mọi chủ đề phải có nhân vật hay đúng 5 phần):`,
-    `- Tình huống & Nhân vật có chiều sâu: Khi chủ đề phù hợp có nhân vật, hãy cho nhân vật có MONG MUỐN, NỖI SỢ, ĐỘNG CƠ và LỰA CHỌN rõ ràng. Không biến một phía thành "người xấu" chỉ để tạo kịch tính.`,
-    `- Mạch truyện hợp lý: Phát triển theo NGUYÊN NHÂN -> DIỄN BIẾN -> KẾT QUẢ hợp lý, có mâu thuẫn hoặc nghịch lý đời sống thật sự.`,
-    `- Show, Don't Tell & Emotional Restraint: Thể hiện cảm xúc qua hành động, lời thoại ngắn tự nhiên, sự ngập ngừng và chi tiết đời thường đắt giá; tuyệt đối không ép người xem phải khóc, không lạm dụng ẩn dụ/triết lý hoa mỹ.`,
+    `2. NĂNG LỰC KỂ CHUYỆN, ĐỐI LẬP & CHI TIẾT ĐẮT (Storytelling Craft — linh hoạt, KHÔNG ép mọi chủ đề phải có nhân vật tên riêng hay đúng 5 phần):`,
+    `- Chọn góc kể tự nhiên: Với chủ đề tâm lý, nhân sinh, đối nhân xử thế, hãy ưu tiên ngôi kể trực diện ("bạn") soi gương hành vi thật (vd: "Cười hùa theo câu chuyện chẳng thú vị, bấm thích mọi bài đăng...") thay vì gượng ép đặt tên nhân vật ("Nam 25 tuổi..."). Chỉ dùng nhân vật có tên riêng khi câu chuyện thực sự cần đối thoại hoặc chuỗi sự kiện.`,
+    `- Tình huống & Nhân vật có chiều sâu: Khi dùng nhân vật hoặc ngôi "bạn", thể hiện rõ MONG MUỐN, NỖI SỢ và LỰA CHỌN thực tế. Không biến một phía thành "người xấu" chỉ để tạo kịch tính.`,
+    `- Kỹ thuật Đối lập & Nhịp đọc (Antithesis & Spoken Rhythm): Dùng các cặp tương phản ngắn, sắc gọn, có nhịp đối xứng khi đọc thành tiếng (khi tay trắng <-> lúc thành công, giữa đám đông <-> khi màn hình tắt đi, lúc nể <-> lúc khinh).`,
+    `- Micro-detail & Show, Don't Tell: Neo cảm xúc bằng ít nhất 1 chi tiết đời thực cụ thể nhìn thấy được (vd: "màn hình điện thoại tắt đi, căn phòng trọ chìm vào tĩnh lặng"); tuyệt đối không ép khóc, không lạm dụng triết lý hoa mỹ.`,
+    `- Kết thúc dạng "Châm ngôn cô đọng" (Quotable Ending 12–20 từ): Kết bằng 1 nhận thức sắc gọn đúc kết từ sự đối lập của câu chuyện, khiến người xem muốn lưu/chia sẻ, tránh giảng đạo lý.`,
     `- Tính chân thực: Không bịa chuyện có thật, số liệu hay trích dẫn giả; phân biệt rõ nhân vật hư cấu/tình huống minh họa với sự kiện có thật.`,
     ``,
     `3. HOOK TITLE & OPENING HOOK:`,
@@ -138,7 +140,7 @@ export function buildVgnEditorialReviewPrompt(
     `Đánh giá 10 tiêu chí bắt buộc (thang 1-10):`,
     `1. Hook (có khiến người xem dừng lại ngay 2 giây đầu không?)`,
     `2. Góc nhìn (có đủ mới mẻ, đa chiều và đúng chất Vạn Góc Nhìn không?)`,
-    `3. Nhân vật / Chủ thể (có mong muốn, nỗi sợ, động cơ/lựa chọn chân thật, không chia phe "tốt-xấu" phiến diện?)`,
+    `3. Nhân vật / Chủ thể (có mong muốn, nỗi sợ, động cơ/lựa chọn chân thật; KHÔNG trừ điểm nếu dùng ngôi "bạn" soi gương trực diện thay cho nhân vật tên riêng miễn là có hành vi cụ thể)`,
     `4. Mâu thuẫn (có xung đột hoặc nghịch lý đời sống rõ ràng không?)`,
     `5. Diễn biến (nguyên nhân -> diễn biến -> kết quả có hợp lý không?)`,
     `6. Cảm xúc (chạm tự nhiên qua hành động/chi tiết hay ép khóc/sáo rỗng?)`,

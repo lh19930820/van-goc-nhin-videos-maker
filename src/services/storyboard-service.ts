@@ -202,10 +202,7 @@ export class StoryboardService {
           scenes: normalizedScenes,
           ...(Array.isArray(normalizedScenes)
             ? {
-                totalScenes:
-                  typeof rawObj['totalScenes'] === 'number' && rawObj['totalScenes'] > 0
-                    ? rawObj['totalScenes']
-                    : normalizedScenes.length,
+                totalScenes: normalizedScenes.length,
                 estimatedDurationSeconds:
                   typeof rawObj['estimatedDurationSeconds'] === 'number' &&
                   Number.isFinite(rawObj['estimatedDurationSeconds']) &&
